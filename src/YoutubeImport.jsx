@@ -30,16 +30,29 @@ export default function YoutubeImport({ onImport }) {
       status.textContent = 'Downloading audio from YouTube…';
       // Subtitles fetch in parallel with the audio; missing/unavailable
       // subtitles just mean the song loads without a lyric strip.
-      const lyricsPromise = fetch('/api/youtube/lyrics', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-        signal: controller.signal,
-      }).then(async (res) => {
-        if (!res.ok) return null;
-        const data = await res.json().catch(() => null);
-        return data?.lines?.length ? data.lines : null;
-      }).catch(() => null);
+      const fetchLyrics = async () => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const res = await fetch('/api/youtube/lyrics', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+              signal: controller.signal,
+            });
+            if (!res.ok) {
+              if (res.status >= 500 && attempt === 0) continue; // transient (e.g. rate-limited): retry once
+              return null;
+            }
+            const data = await res.json().catch(() => null);
+            return data?.lines?.length ? data.lines : null;
+          } catch {
+            if (attempt === 0 && !controller.signal.aborted) continue;
+            return null;
+          }
+        }
+        return null;
+      };
+      const lyricsPromise = fetchLyrics();
       try {
         const response = await fetch('/api/youtube', {
           method: 'POST',

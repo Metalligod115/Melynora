@@ -58,47 +58,59 @@ function ytDlpCandidates() {
 
 let resolvedYtDlp = null;
 
-function runYtDlp(args, timeoutMs = 5 * 60 * 1000) {
-  const candidates = resolvedYtDlp ? [resolvedYtDlp] : ytDlpCandidates();
+function runProcess(command, args, timeoutMs, timeoutMessage = 'Process timed out.') {
   return new Promise((resolve, reject) => {
-    let attempt = 0;
-    const launch = () => {
-      const command = candidates[attempt];
-      const child = spawn(command[0], [...command.slice(1), ...args], { windowsHide: true });
-      const stdout = [];
-      const stderr = [];
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        child.kill();
-        reject(Object.assign(new Error('YouTube import timed out.'), { statusCode: 504 }));
-      }, timeoutMs);
-      child.stdout.on('data', (chunk) => stdout.push(chunk));
-      child.stderr.on('data', (chunk) => { if (stderr.reduce((n, c) => n + c.length, 0) < 64 * 1024) stderr.push(chunk); });
-      child.on('error', (error) => {
-        clearTimeout(timer);
-        if (settled) return;
-        if ((error.code === 'ENOENT' || error.code === 'EINVAL') && attempt + 1 < candidates.length && !resolvedYtDlp) {
-          attempt += 1;
-          launch();
-          return;
-        }
-        settled = true;
-        reject(error);
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (settled) return;
-        settled = true;
-        resolvedYtDlp = command;
-        const out = Buffer.concat(stdout).toString('utf8');
-        if (code === 0) resolve(out);
-        else reject(Object.assign(new Error(Buffer.concat(stderr).toString('utf8').trim()), { statusCode: 502 }));
-      });
-    };
-    launch();
+    const child = spawn(command[0], [...command.slice(1), ...args], { windowsHide: true });
+    const stdout = [];
+    const stderr = [];
+    let stdoutBytes = 0;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      reject(Object.assign(new Error(timeoutMessage), { statusCode: 504 }));
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes <= 16 * 1024 * 1024) stdout.push(chunk);
+    });
+    child.stderr.on('data', (chunk) => { if (stderr.reduce((n, c) => n + c.length, 0) < 64 * 1024) stderr.push(chunk); });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      const out = Buffer.concat(stdout).toString('utf8');
+      if (code === 0) resolve(out);
+      else reject(Object.assign(new Error(Buffer.concat(stderr).toString('utf8').trim()), { statusCode: 502 }));
+    });
   });
+}
+
+async function runYtDlp(args, timeoutMs = 5 * 60 * 1000) {
+  const candidates = resolvedYtDlp ? [resolvedYtDlp] : ytDlpCandidates();
+  let lastError = null;
+  for (const command of candidates) {
+    try {
+      const out = await runProcess(command, args, timeoutMs, 'YouTube import timed out.');
+      resolvedYtDlp = command;
+      return out;
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'EINVAL') {
+        lastError = error;
+        continue;
+      }
+      resolvedYtDlp = command; // the binary exists; its failure is the result
+      throw error;
+    }
+  }
+  throw lastError ?? Object.assign(new Error('yt-dlp was not found.'), { code: 'ENOENT' });
 }
 
 // The last ERROR line yt-dlp printed, cleaned up for display. This is what
@@ -160,6 +172,82 @@ export function parseVttText(text) {
     lines.push({ start, end, text: lyric });
   }
   return lines;
+}
+
+// LRCLIB synced lyrics are LRC: [mm:ss.xx] text, starts only.
+export function parseLrcText(text) {
+  const lines = [];
+  for (const row of String(text ?? '').split(/\r?\n/)) {
+    const tags = [...row.matchAll(/\[(\d+):(\d{1,2}(?:\.\d+)?)\]/g)];
+    if (!tags.length) continue;
+    const lyric = cleanVttText(row.replace(/\[[^\]]*\]/g, ''));
+    if (!lyric) continue;
+    for (const [, minutes, seconds] of tags) {
+      lines.push({ start: Number(minutes) * 60 + Number(seconds), end: Number(minutes) * 60 + Number(seconds) + 4, text: lyric });
+    }
+  }
+  lines.sort((a, b) => a.start - b.start);
+  return lines.map((line, index) => ({ ...line, end: index + 1 < lines.length ? lines[index + 1].start : line.end }));
+}
+
+const matchKey = (value) => String(value ?? '')
+  .toLowerCase()
+  .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '') // (Official Video), [Lyrics], (feat. ...)
+  .replace(/[^a-z0-9]/g, '');
+
+// Strict LRCLIB lookup: only accept synced lyrics when artist, title and
+// duration all agree with this exact recording. A different recording's
+// timestamps would scroll out of sync, which is worse than no lyrics.
+async function fetchLrclibLines(info) {
+  const duration = Math.round(Number(info?.duration));
+  let title = String(info?.title || '').trim();
+  let artist = String(info?.artist || info?.uploader || '').replace(/\s*-\s*Topic$/, '').replace(/\s*VEVO$/i, '').trim();
+  if (!artist || !Number.isFinite(duration) || duration <= 0) {
+    const split = title.split(/\s+-\s+/);
+    if (split.length > 1 && !artist) artist = split[0];
+  }
+  title = title.replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyrics?|music video|hd|4k|remaster|explicit|visualizer)[^\)\]]*[\)\]]/gi, '').trim();
+  if (!artist || !title) return null;
+  const headers = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
+  const get = async (path) => {
+    const response = await fetch(`https://lrclib.net/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
+    return response.ok ? response.json().catch(() => null) : null;
+  };
+  const params = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(duration) });
+  const exact = await get(`get?${params}`);
+  if (exact?.syncedLyrics) return parseLrcText(exact.syncedLyrics);
+  const searchParams = new URLSearchParams({ track_name: title, artist_name: artist });
+  const hits = await get(`search?${searchParams}`);
+  if (!Array.isArray(hits)) return null;
+  const hit = hits.find((candidate) => candidate?.syncedLyrics
+    && Math.abs(Number(candidate.duration) - duration) <= 3
+    && matchKey(candidate.trackName) === matchKey(title)
+    && (matchKey(candidate.artistName) === matchKey(artist)
+      || matchKey(candidate.artistName).includes(matchKey(artist))
+      || matchKey(artist).includes(matchKey(candidate.artistName))));
+  return hit ? parseLrcText(hit.syncedLyrics) : null;
+}
+
+// Local Whisper transcription (transcribe.py + faster-whisper) for videos
+// with no subtitles and no strict LRCLIB match. Best-effort: any failure
+// (python or the package missing, transcription error) returns null.
+async function transcribeAudioLines(audioPath) {
+  const script = fileURLToPath(new URL('./transcribe.py', import.meta.url));
+  const model = /^\S+$/.test(process.env.WHISPER_MODEL || '') ? process.env.WHISPER_MODEL : 'tiny.en';
+  const candidates = process.env.PYTHON_PATH ? [[process.env.PYTHON_PATH]] : [['python'], ['py'], ['python3']];
+  for (const command of candidates) {
+    try {
+      const out = await runProcess(command, [script, audioPath, model], 10 * 60 * 1000, 'Transcription timed out.');
+      const lines = JSON.parse(out);
+      return Array.isArray(lines) && lines.length ? lines : null;
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'EINVAL') continue;
+      console.error(`[youtube-lyrics] transcription unavailable: ${ytDlpErrorDetail(error) || String(error.message || error).slice(0, 200)}`);
+      return null;
+    }
+  }
+  console.error('[youtube-lyrics] transcription unavailable: no python executable found (set PYTHON_PATH or install Python).');
+  return null;
 }
 
 function sendJson(response, status, payload) {
@@ -310,13 +398,42 @@ export async function handleYoutubeLyrics(request, response) {
         return;
       }
     }
+    // No usable subtitles. Fallbacks, in order: a strict LRCLIB match for
+    // this exact recording, then local Whisper transcription of the audio.
+    // (Many music videos have no captions at all, e.g. covers and uploads
+    // with captions disabled — transcription is usually accurate enough for
+    // clear vocals and takes seconds with the tiny model.)
+    try {
+      const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...cookieArgs(), '--dump-single-json', url]));
+      const fromDatabase = await fetchLrclibLines(info).catch(() => null);
+      if (fromDatabase?.length) {
+        sendJson(response, 200, { lines: fromDatabase });
+        return;
+      }
+      await runYtDlp([
+        '--no-playlist', '--no-warnings', '--max-filesize', '100M', ...cookieArgs(),
+        '-f', 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best[ext=mp4]/best',
+        '-o', join(dir, 'audio.%(ext)s'), url,
+      ]);
+      const audioFiles = (await readdir(dir)).filter((name) => /^audio\.[A-Za-z0-9]+$/.test(name));
+      if (audioFiles.length) {
+        const transcribed = await transcribeAudioLines(join(dir, audioFiles[0]));
+        if (transcribed?.length) {
+          sendJson(response, 200, { lines: transcribed });
+          return;
+        }
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'EINVAL') throw error;
+      if (!lastError) lastError = error;
+    }
     if (lastError && !response.writableEnded) {
       const detail = ytDlpErrorDetail(lastError);
       console.error(`[youtube-lyrics] ${id}: ${detail}`);
-      sendJson(response, 502, { error: `Could not fetch subtitles for that video: ${detail}` });
+      sendJson(response, 502, { error: `Could not fetch lyrics for that video: ${detail}` });
       return;
     }
-    sendJson(response, 404, { error: 'No English subtitles found for that video.' });
+    sendJson(response, 404, { error: 'No English subtitles or synced lyrics found for that video, and transcription is unavailable (install faster-whisper: pip install faster-whisper).' });
   } catch (error) {
     if (response.writableEnded) return;
     if (error.code === 'ENOENT') {

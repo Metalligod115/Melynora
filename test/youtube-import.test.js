@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal } from 'node:assert/strict';
-import { parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
 
 test('parses watch, short, shorts, music and bare-id youtube references', () => {
   equal(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');
@@ -42,6 +42,15 @@ test('collapses rolling auto-caption windows into single lines', () => {
   equal(lines[0].text, 'Never gonna');
   equal(lines[1].text, 'give');
   equal(lines.at(-1).text, 'Never gonna let you down');
+});
+
+test('parses LRCLIB synced lyrics (LRC) with sequential ends', () => {
+  const lrc = '[ti:Song]\n[00:02.50]First\n[00:05.00]Second\n[00:09.25]Third';
+  deepStrictEqual(parseLrcText(lrc), [
+    { start: 2.5, end: 5, text: 'First' },
+    { start: 5, end: 9.25, text: 'Second' },
+    { start: 9.25, end: 13.25, text: 'Third' },
+  ]);
 });
 
 test('error detail keeps the last yt-dlp ERROR line without urls', () => {
