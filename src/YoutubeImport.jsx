@@ -36,7 +36,9 @@ export default function YoutubeImport({ onImport }) {
           signal: controller.signal,
         });
         if (!response.ok) {
-          let message = `YouTube import failed (${response.status}).`;
+          let message = response.status === 405
+            ? 'This server answered the page but does not support YouTube import (405). Restart the server running this page (npm start, or npm run dev) on the latest code, then try again.'
+            : `YouTube import failed (${response.status}).`;
           try {
             message = (await response.json()).error || message;
           } catch { /* keep the status-based message */ }

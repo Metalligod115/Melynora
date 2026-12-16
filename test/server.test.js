@@ -21,6 +21,7 @@ before(async () => {
     build: { outDir, emptyOutDir: false },
   });
   await copyFile(new URL('../server.js', import.meta.url), join(deployment, 'server.mjs'));
+  await copyFile(new URL('../youtube-import.js', import.meta.url), join(deployment, 'youtube-import.js'));
   assets = await readdir(join(outDir, 'assets'));
 });
 
