@@ -4,7 +4,7 @@ import { classifyMicFrame, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
 import { lyricIndexAt, parseLyrics } from './lyrics.js';
-import { drawTimeline, pitchRange, timeAtX, visibleWindow } from './timeline.js';
+import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
@@ -100,7 +100,7 @@ export function mountPracticeSession(root, dialogs) {
       : 'Check your mic before singing through the song for a pitch score.';
     $('practice-controls').hidden = !practice;
     $('end-session').disabled = !ready && !loading;
-    $('position').disabled = !ready || !practice;
+    $('position').disabled = !canScrubTimeline({ ready, scoredRun });
     $('loop').disabled = !ready || transport.duration < 0.5;
     $('loop-fields').hidden = !$('loop').checked;
     $('speed').disabled = !ready || !transport.metrics().preservesPitch;
@@ -670,6 +670,7 @@ export function mountPracticeSession(root, dialogs) {
     const seek = loop ? Math.max(loop.start - loop.leadIn, Math.min(time, loop.end - 0.05)) : time;
     captureFloor = seek;
     latest = null;
+    truncateSamples(samples, seek);
     transport.seek(seek);
   });
   for (const id of ['loop', 'loop-start', 'loop-end']) listen($(id), 'change', applyLoop);

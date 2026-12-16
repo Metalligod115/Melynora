@@ -23,6 +23,22 @@ export function timeAtX(x, width, window) {
   return window.start + ratio * window.length;
 }
 
+// Scrubbing the timeline back discards recorded voice samples at/after the
+// new position, so the pitchline from a previous pass disappears (at 0:00,
+// entirely) instead of lingering over the part about to be replayed.
+export function truncateSamples(samples, seconds) {
+  const keep = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds / FRAME_SECONDS) : 0;
+  if (samples.length > keep) samples.length = keep;
+  return samples;
+}
+
+// The position slider stays usable after a song finishes (so it can be
+// scrubbed back for review) but is locked while a scored run is in progress,
+// which must play through uninterrupted from 0.
+export function canScrubTimeline({ ready, scoredRun }) {
+  return Boolean(ready) && !scoredRun;
+}
+
 export function pitchRange(targets) {
   let low = Infinity;
   let high = -Infinity;

@@ -134,6 +134,28 @@ test('clears pending loads and rejects misaligned stems without leaving media UR
   assert.equal(transport.duration, 10)
 })
 
+test('both tracks can be seeked back after the song finishes naturally', async (t) => {
+  const { song, lead, events, transport } = setup(t)
+  await transport.load(new Blob(), new Blob())
+  await transport.play()
+  song.currentTime = 9
+  lead.currentTime = 9
+  song.end()
+  assert.equal(transport.isPlaying(), false)
+  assert.equal(events.filter(([event]) => event === 'end').length, 1)
+
+  transport.seek(0)
+  assert.equal(song.currentTime, 0)
+  assert.equal(lead.currentTime, 0)
+  assert.equal(song.ended, false)
+  assert.equal(transport.position(), 0)
+  assert.deepEqual(events.at(-1), ['time', 0])
+
+  transport.seek(2.5)
+  assert.equal(song.currentTime, 2.5)
+  assert.equal(lead.currentTime, 2.5)
+})
+
 test('ignores cancelled play rejections and reports natural end once', async (t) => {
   const { song, events, transport } = setup(t)
   await transport.load(new Blob())

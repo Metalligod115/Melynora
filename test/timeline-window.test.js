@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
-import { timeAtX, TIMELINE_PLOT_LEFT, TIMELINE_PLOT_RIGHT_INSET, visibleWindow } from '../src/timeline.js';
+import { canScrubTimeline, timeAtX, TIMELINE_PLOT_LEFT, TIMELINE_PLOT_RIGHT_INSET, truncateSamples, visibleWindow } from '../src/timeline.js';
 
 test('visible window centers on the playhead and clamps to the song edges', () => {
   const middle = visibleWindow(100, 50, 10);
@@ -22,6 +22,26 @@ test('timeAtX maps plot edges to the window edges and clamps beyond them', () =>
   equal(timeAtX(-50, width, win), 45);
   equal(timeAtX(width + 50, width, win), 55);
   ok(Math.abs(timeAtX((TIMELINE_PLOT_LEFT + right) / 2, width, win) - 50) < 1e-9);
+});
+
+test('truncateSamples drops recorded pitch at and after the scrub target', () => {
+  const samples = Array.from({ length: 100 }, (_, index) => ({ hz: 440, index }));
+  truncateSamples(samples, 0); // scrubbed back to 0:00: pitchline gone
+  equal(samples.length, 0);
+
+  const midSong = Array.from({ length: 100 }, (_, index) => ({ hz: 440, index }));
+  truncateSamples(midSong, 1); // 1s at 0.05s frames keeps frames 0..19
+  equal(midSong.length, 20);
+  equal(midSong.at(-1).index, 19);
+
+  truncateSamples(midSong, 99); // scrubbing forward past the recording keeps it
+  equal(midSong.length, 20);
+});
+
+test('timeline can be scrubbed after a song finishes but not during a scored run', () => {
+  equal(canScrubTimeline({ ready: true, scoredRun: false }), true); // finished song, sing mode
+  equal(canScrubTimeline({ ready: true, scoredRun: true }), false); // scored run in progress
+  equal(canScrubTimeline({ ready: false, scoredRun: false }), false); // nothing loaded
 });
 
 test('a dragged selection between two x positions spans the expected seconds', () => {
