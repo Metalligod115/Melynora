@@ -2,6 +2,27 @@ import { comparePitch, FRAME_SECONDS, pitchName } from './scoring.js';
 
 const toNote = (hz) => 69 + 12 * Math.log2(hz / 440);
 
+export const TIMELINE_PLOT_LEFT = 35;
+export const TIMELINE_PLOT_RIGHT_INSET = 12;
+
+// The slice of the song currently drawn: snippetLength seconds (or the whole
+// song when shorter), centered on the playhead and clamped to the ends.
+export function visibleWindow(duration, time, snippetLength = 5) {
+  const length = Math.min(snippetLength, duration || snippetLength);
+  const start = Math.max(0, Math.min(time - length / 2, Math.max(0, duration - length)));
+  return { start, end: start + length, length };
+}
+
+// Inverse of the x mapping in drawTimeline: pixel offset within the canvas
+// (from its left edge) to a song time, clamped to the visible window.
+export function timeAtX(x, width, window) {
+  const left = TIMELINE_PLOT_LEFT;
+  const right = width - TIMELINE_PLOT_RIGHT_INSET;
+  if (!(right > left) || !window?.length) return window?.start ?? 0;
+  const ratio = Math.min(1, Math.max(0, (x - left) / (right - left)));
+  return window.start + ratio * window.length;
+}
+
 export function pitchRange(targets) {
   let low = Infinity;
   let high = -Infinity;
@@ -29,15 +50,13 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   const context = canvas.getContext('2d');
   context.setTransform(scale, 0, 0, scale, 0, 0);
   context.clearRect(0, 0, width, height);
-  const windowLength = Math.min(snippetLength, duration || snippetLength);
-  const windowStart = Math.max(0, Math.min(time - windowLength / 2, Math.max(0, duration - windowLength)));
-  const windowEnd = windowStart + windowLength;
+  const { start: windowStart, end: windowEnd, length: windowLength } = visibleWindow(duration, time, snippetLength);
   const firstFrame = Math.max(0, Math.floor(windowStart / FRAME_SECONDS));
   const lastFrame = Math.min(targets.length, Math.ceil(windowEnd / FRAME_SECONDS));
   const visibleTargets = targets.slice(firstFrame, lastFrame);
   const [low, high] = visibleTargets.some(Boolean) ? pitchRange(visibleTargets) : range;
-  const left = 35;
-  const right = width - 12;
+  const left = TIMELINE_PLOT_LEFT;
+  const right = width - TIMELINE_PLOT_RIGHT_INSET;
   const top = 15;
   const bottom = height - 22;
   const x = (seconds) => left + Math.min(1, Math.max(0, (seconds - windowStart) / windowLength)) * (right - left);

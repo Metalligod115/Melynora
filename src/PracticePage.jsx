@@ -56,7 +56,7 @@ export default function PracticePage() {
                 <span><i className="voice-dot" /> Your voice</span>
               </div>
             </div>
-            <p>Scroll over the timeline to change the visible time range.</p>
+            <p id="timeline-hint">Scroll over the timeline to change the visible time range.</p>
             <label><input id="show-note-labels" type="checkbox" defaultChecked /> Show trail note names</label>
             <canvas id="timeline" role="img" aria-label="Pitch timeline showing the reference melody, your detected pitch, and playback position" />
             <label className="sr-only" htmlFor="position">Playback position</label>

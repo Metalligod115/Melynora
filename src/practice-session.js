@@ -3,7 +3,7 @@ import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
-import { drawTimeline, pitchRange } from './timeline.js';
+import { drawTimeline, pitchRange, timeAtX, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
@@ -41,6 +41,7 @@ export function mountPracticeSession(root, dialogs) {
   let micCheckFrames = 0;
   let micMessage = '';
   let lastPaint = -Infinity;
+  let dragSelection = null;
   let idleDeadline = 0;
   let idleTimer = 0;
 
@@ -106,6 +107,11 @@ export function mountPracticeSession(root, dialogs) {
     $('finish').hidden = !scoredRun;
     $('mic-delay').disabled = scoredRun || playing;
     $('mic').disabled = !ready;
+    const selecting = ready && practice && $('loop').checked;
+    canvas.style.cursor = selecting ? 'crosshair' : '';
+    $('timeline-hint').textContent = selecting
+      ? 'Drag across the timeline to choose the section to repeat. Scroll to zoom.'
+      : 'Scroll over the timeline to change the visible time range.';
     $('mic').textContent = micController ? (microphone ? 'Turn off' : 'Cancel') : 'Enable mic';
     $('mic-status').textContent = micMessage || 'Headphones help keep playback out of the mic.';
     $('pitch-caption').textContent = hasReference() ? 'Follow the reference melody as the song plays.'
@@ -235,6 +241,7 @@ export function mountPracticeSession(root, dialogs) {
     releaseSession();
     song = null;
     loop = null;
+    dragSelection = null;
     rate = 1;
     scoredRun = false;
     lastResult = null;
@@ -350,6 +357,7 @@ export function mountPracticeSession(root, dialogs) {
     scoredRun = false;
     repetition = 0;
     rate = 1;
+    dragSelection = null;
     $('speed').value = '1';
     $('loop').checked = false;
     $('results').hidden = true;
@@ -375,8 +383,12 @@ export function mountPracticeSession(root, dialogs) {
       renderControls();
       return;
     }
-    transport.pause();
     loop = $('loop').checked ? { start, end, leadIn: 1 } : null;
+    commitLoop();
+  }
+
+  function commitLoop() {
+    transport.pause();
     transport.setLoop(loop);
     resetSamples(loop?.start ?? position);
     repetition = 0;
@@ -385,6 +397,59 @@ export function mountPracticeSession(root, dialogs) {
     status();
     renderControls();
     paint();
+  }
+
+  // Dragging on the timeline while "Repeat a section" is on selects the loop
+  // range. Playback pauses on pointerdown so the visible window (the playhead
+  // snippet) stays put while mapping pixels back to song time.
+  function dragTime(event) {
+    const rect = canvas.getBoundingClientRect();
+    return timeAtX(event.clientX - rect.left, rect.width, dragSelection.window);
+  }
+
+  function updateDraggedLoop(event) {
+    const current = dragTime(event);
+    const start = Math.min(dragSelection.anchor, current);
+    const end = Math.max(dragSelection.anchor, current);
+    loop = { start, end, leadIn: 1 };
+    $('loop-start').value = start.toFixed(2);
+    $('loop-end').value = end.toFixed(2);
+    paint();
+  }
+
+  function startDragSelection(event) {
+    if (mode !== 'practice' || !$('loop').checked || !song || transport.duration < 0.5 || event.button !== 0) return;
+    dragSelection = {
+      id: event.pointerId,
+      window: visibleWindow(transport.duration, position, snippetLength),
+      anchor: 0,
+      previousLoop: loop,
+      previousStart: $('loop-start').value,
+      previousEnd: $('loop-end').value,
+    };
+    dragSelection.anchor = dragTime(event);
+    transport.pause();
+    canvas.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+    updateDraggedLoop(event);
+    renderControls();
+  }
+
+  function finishDragSelection(event, commit) {
+    if (!dragSelection || (event.pointerId !== undefined && event.pointerId !== dragSelection.id)) return;
+    const { previousLoop, previousStart, previousEnd } = dragSelection;
+    dragSelection = null;
+    if (!commit || !loop || loop.end - loop.start < 0.5) {
+      loop = previousLoop;
+      $('loop-start').value = previousStart;
+      $('loop-end').value = previousEnd;
+      transport.setLoop(loop);
+      if (commit) status('Choose a loop at least half a second long within the song.');
+      paint();
+      renderControls();
+      return;
+    }
+    commitLoop();
   }
 
   async function togglePlayback() {
@@ -510,6 +575,10 @@ export function mountPracticeSession(root, dialogs) {
   listen($('sing'), 'click', () => { if (mode !== 'sing') setMode('sing'); });
   listen($('result-practice'), 'click', () => { setMode('practice'); $('practice').focus(); });
   listen($('replay'), 'click', () => { setMode('sing'); $('mic').focus(); });
+  listen(canvas, 'pointerdown', startDragSelection);
+  listen(canvas, 'pointermove', (event) => { if (dragSelection) updateDraggedLoop(event); });
+  listen(canvas, 'pointerup', (event) => finishDragSelection(event, true));
+  listen(canvas, 'pointercancel', (event) => finishDragSelection(event, false));
   listen($('show-note-labels'), 'change', paint);
   listen(canvas, 'wheel', (event) => {
     if (!song || !event.deltaY) return;

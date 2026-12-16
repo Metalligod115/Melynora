@@ -76,7 +76,7 @@ h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -
 .legend i { display: inline-block; margin-right: 3px; width: 7px; height: 7px; border-radius: 50%; vertical-align: 1px; }
 .target-dot { background: var(--reference); }
 .voice-dot { background: var(--accent); }
-canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; background: #12141a; border: 1px solid #2d303a; border-radius: 9px; }
+canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; background: #12141a; border: 1px solid #2d303a; border-radius: 9px; touch-action: none; }
 .studio input[type="range"] { margin-top: 12px; }
 .timeline-footer { min-height: 39px; flex-wrap: wrap; }
 .numbers { font: .83rem ui-monospace, monospace; color: var(--muted); }
