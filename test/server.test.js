@@ -34,10 +34,12 @@ function assetPath(prefix, extension) {
   return `/assets/${name}`;
 }
 
-async function startServer(t, password) {
-  const env = { ...process.env, PORT: '0' };
+async function startServer(t, password, extraEnv = {}) {
+  const env = { ...process.env, PORT: '0', ...extraEnv };
   delete env.MELYNORA_TEST_PASSWORD;
+  delete env.YTDLP_PATH;
   if (password !== undefined) env.MELYNORA_TEST_PASSWORD = password;
+  if (extraEnv.YTDLP_PATH !== undefined) env.YTDLP_PATH = extraEnv.YTDLP_PATH;
   const child = spawn(process.execPath, [join(deployment, 'server.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout });
   t.after(async () => {
@@ -54,7 +56,7 @@ async function startServer(t, password) {
   throw new Error('The loopback server stopped before listening.');
 }
 
-test('serves the Vite build locally with no upload endpoint', { timeout: 5000 }, async (t) => {
+test('serves the Vite build locally', { timeout: 5000 }, async (t) => {
   const address = await startServer(t);
   const page = await fetch(address);
   assert.equal(page.status, 200);
@@ -76,6 +78,7 @@ test('the shared tester password protects the page and its browser modules', { t
   const authorization = (user, value) => ({ Authorization: `Basic ${Buffer.from(`${user}:${value}`).toString('base64')}` });
   const anonymous = await fetch(address);
   assert.equal(anonymous.status, 401);
+  assert.equal((await fetch(`${address}/api/youtube`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }) })).status, 401);
   assert.match(anonymous.headers.get('www-authenticate'), /Basic realm="Melynora private test"/);
   assert.equal((await fetch(address, { headers: authorization('tester', 'incorrect') })).status, 401);
   assert.equal((await fetch(address, { headers: authorization('other', password) })).status, 401);
@@ -88,4 +91,23 @@ test('the shared tester password protects the page and its browser modules', { t
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /^text\/javascript\b/);
   }
+});
+
+test('youtube import validates urls and reports a missing yt-dlp clearly', { timeout: 5000 }, async (t) => {
+  const address = await startServer(t, undefined, { YTDLP_PATH: join(deployment, 'no-such-yt-dlp') });
+  const post = (body) => fetch(`${address}/api/youtube`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  assert.equal((await fetch(`${address}/api/youtube`)).status, 405);
+  assert.equal((await post('{')).status, 400);
+  assert.equal((await post({})).status, 400);
+  assert.equal((await post({ url: 'https://example.com/watch?v=dQw4w9WgXcQ' })).status, 400);
+  assert.equal((await post({ url: 'https://www.youtube.com/watch?v=short' })).status, 400);
+  const missing = await post({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s' });
+  assert.equal(missing.status, 503);
+  assert.match((await missing.json()).error, /yt-dlp/);
+  const bareId = await post({ url: 'dQw4w9WgXcQ' });
+  assert.equal(bareId.status, 503);
 });

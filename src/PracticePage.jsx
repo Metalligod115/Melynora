@@ -15,9 +15,22 @@ export default function PracticePage() {
             <h1>Singing practice</h1>
             <p>Follow the melody, practice a section, or sing through for a score.</p>
           </div>
-          <button className="button secondary" id="open-upload" type="button">
-            <span aria-hidden="true">↑</span> Upload audio
-          </button>
+          <div className="intro-actions">
+            <div className="intro-load-row">
+              <button className="button secondary" id="open-upload" type="button">
+                <span aria-hidden="true">↑</span> Upload audio
+              </button>
+              <form className="youtube-import" id="youtube-form">
+                <label className="sr-only" htmlFor="youtube-url">YouTube URL</label>
+                <input id="youtube-url" type="url" inputMode="url" autoComplete="off" spellCheck="false" placeholder="Paste a YouTube URL" required />
+                <button className="button secondary" id="youtube-import" type="submit">
+                  <span aria-hidden="true">↓</span> Import YouTube audio
+                </button>
+              </form>
+            </div>
+            <p className="youtube-status" id="youtube-status" role="status" />
+            <p className="youtube-hint">Import extracts the video's audio on this server (needs yt-dlp). Only import videos you own or have permission to use; audio up to 15 minutes.</p>
+          </div>
         </div>
 
         <section className="song" aria-label="Current song">

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import PracticePage from './PracticePage.jsx';
 import SessionDialogs from './SessionDialogs.jsx';
 import VocalRange from './VocalRange.jsx';
+import YoutubeImport from './YoutubeImport.jsx';
 import { mountPracticeSession } from './practice-session.js';
 import './styles.css';
 
@@ -24,6 +25,7 @@ function App({ root }) {
       <PracticePage />
       <SessionDialogs actionsRef={dialogs} onUpload={(selection) => session.current?.loadSong(selection)} />
       <VocalRange onStart={() => session.current?.prepareRangeTest()} />
+      <YoutubeImport onImport={(selection) => session.current?.loadSong(selection)} />
     </>
   );
 }

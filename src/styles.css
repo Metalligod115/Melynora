@@ -40,6 +40,17 @@ input[type="number"] { width: 100%; }
 .brand-mark i:nth-child(3) { height: 17px; }
 main { width: min(100% - 40px, 1160px); margin: 0 auto; padding: clamp(27px, 5vw, 57px) 0 28px; }
 .intro { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 26px; }
+.intro-actions { display: grid; gap: 6px; justify-items: end; }
+.intro-load-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
+.youtube-import { display: flex; gap: 8px; }
+.youtube-import input {
+  width: min(260px, 62vw); padding: 9px 12px; min-height: 36px;
+  border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #15161b;
+}
+.youtube-import input::placeholder { color: var(--muted); }
+.youtube-status { font-size: .83rem; color: #e3c7a1; text-align: right; }
+.youtube-status:empty { display: none; }
+.youtube-hint { font-size: .78rem; text-align: right; max-width: 460px; }
 h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -.066em; line-height: 1.06; margin-bottom: 8px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 13px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; font-size: .87rem; font-weight: 630; white-space: nowrap; }
 .button.quiet { background: transparent; color: var(--muted); }
@@ -159,6 +170,9 @@ dialog .actions { justify-content: end; margin-top: 8px; }
 @media (max-width: 530px) {
   main { width: calc(100% - 24px); }
   .intro, .studio-heading, .result-heading { align-items: start; flex-direction: column; }
+  .intro-actions, .intro-load-row { justify-items: start; justify-content: start; width: 100%; }
+  .youtube-status, .youtube-hint { text-align: left; }
+  .youtube-import { flex-wrap: wrap; }
   .song { flex-wrap: wrap; gap: 8px; }
   .song-info { min-width: 50%; }
 }
