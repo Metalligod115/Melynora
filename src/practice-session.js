@@ -39,6 +39,7 @@ export function mountPracticeSession(root, dialogs) {
   let micController = null;
   let microphone = null;
   let micChecked = false;
+  let micAutoBlocked = false; // user turned the mic off or denied permission: don't auto-retry
   let micCheckFrames = 0;
   let micMessage = '';
   let lastPaint = -Infinity;
@@ -248,6 +249,7 @@ export function mountPracticeSession(root, dialogs) {
 
   async function toggleMic() {
     if (micController) {
+      micAutoBlocked = true; // explicit off/cancel: respect it, don't auto-enable again
       stopMic();
       if (scoredRun) {
         transport.pause();
@@ -255,7 +257,7 @@ export function mountPracticeSession(root, dialogs) {
       }
       renderControls();
       paint();
-      return;
+      return false;
     }
     const controller = new AbortController();
     micController = controller;
@@ -268,14 +270,26 @@ export function mountPracticeSession(root, dialogs) {
         if (scoredRun) transport.pause();
         renderControls();
       }, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       micMessage = 'Sing or hum a steady note to check the input.';
+      renderControls();
+      return true;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
+      if (error.name === 'NotAllowedError') micAutoBlocked = true;
       stopMic(error.name === 'NotAllowedError' ? 'Microphone permission was denied. Allow access in your browser and try again.'
         : error.name === 'NotFoundError' ? 'No microphone was found. Connect one and try again.' : error.message);
+      renderControls();
+      return false;
     }
-    renderControls();
+  }
+
+  // Microphone on by default: enable it automatically when a song is ready
+  // (and when entering Sing-along), unless the user turned it off or denied
+  // permission earlier in this page session.
+  async function enableMicByDefault() {
+    if (!song || micController || micAutoBlocked) return;
+    await toggleMic();
   }
 
   function releaseSession() {
@@ -384,6 +398,7 @@ export function mountPracticeSession(root, dialogs) {
         const reference = song.knownReference;
         $('diagnostic-summary').textContent = `Demo extraction found ${reference.detected} of ${reference.expected} stable reference frames. Maximum pitch error was ${reference.maximumAbsoluteCents.toFixed(1)} cents.`;
       }
+      void enableMicByDefault();
       setMode('practice');
     } catch (error) {
       if (signal.aborted) return;
@@ -430,6 +445,7 @@ export function mountPracticeSession(root, dialogs) {
     status(mode === 'sing' && song && !canScore() ? 'Scoring needs more reliable reference pitch. Try a recording with an isolated lead vocal.' : '');
     renderControls();
     paint();
+    if (mode === 'sing') void enableMicByDefault();
   }
 
   function applyLoop() {
@@ -667,7 +683,7 @@ export function mountPracticeSession(root, dialogs) {
     transport.setLeadVolume(volume / 100);
     $('lead-value').textContent = `${volume}%`;
   });
-  listen($('mic'), 'click', toggleMic);
+  listen($('mic'), 'click', () => { micAutoBlocked = false; void toggleMic(); });
   listen($('play'), 'click', togglePlayback);
   listen($('finish'), 'click', finishScored);
   listen($('flag'), 'click', flagTarget);

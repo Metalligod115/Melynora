@@ -12,7 +12,7 @@ Use Node.js 20.19 or newer in the 20.x series, or Node.js 22.12 or newer. Run `n
 
 Use desktop Chrome or Edge. In PowerShell, substitute `npm.cmd` for `npm` if script execution is disabled.
 
-Choose **Practice** to listen, set a loop, or try slower playback. The microphone is optional. Choose **Sing-along**, enable the microphone, and sing or hum a steady note to pass the input check. Headphones help isolate your voice from playback.
+Choose **Practice** to listen, set a loop, or try slower playback. The microphone turns on automatically when a song loads (the browser asks for permission the first time; turning it off or denying permission is remembered for the rest of the page session, and the **Enable mic** button always overrides). Choose **Sing-along** and sing or hum a steady note to pass the input check. Headphones help isolate your voice from playback.
 
 For your own audio, use **Upload audio**. Full mixes support listening and loop practice. For pitch feedback, supply an isolated lead vocal, either on its own or paired with accompaniment exported from the same start and end points. The app rejects paired files whose durations differ by more than 250 ms. The current build prepares pitch from the supplied lead. Automatic vocal separation remains a validation task.
 
