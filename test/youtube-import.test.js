@@ -1,6 +1,6 @@
 import { test } from 'node:test';
-import { equal } from 'node:assert/strict';
-import { youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { deepStrictEqual, equal } from 'node:assert/strict';
+import { parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
 
 test('parses watch, short, shorts, music and bare-id youtube references', () => {
   equal(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');
@@ -12,6 +12,36 @@ test('parses watch, short, shorts, music and bare-id youtube references', () => 
   equal(youtubeVideoId('https://www.youtube.com/watch?v=short'), null);
   equal(youtubeVideoId(''), null);
   equal(youtubeVideoId(null), null);
+});
+
+test('parses manual VTT cues into timed lines', () => {
+  const vtt = 'WEBVTT\n\n00:00:01.500 --> 00:00:03.000\nHello <b>world</b>\n\n00:00:04.000 --> 00:00:06.250\nSecond line';
+  deepStrictEqual(parseVttText(vtt), [
+    { start: 1.5, end: 3, text: 'Hello world' },
+    { start: 4, end: 6.25, text: 'Second line' },
+  ]);
+});
+
+test('collapses rolling auto-caption windows into single lines', () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    '00:00:01.000 --> 00:00:02.000',
+    'Never gonna',
+    '',
+    '00:00:01.000 --> 00:00:03.000',
+    'Never gonna give',
+    '',
+    '00:00:01.000 --> 00:00:04.000',
+    'Never gonna give you up',
+    '',
+    '00:00:04.500 --> 00:00:06.000',
+    'Never gonna let you down',
+  ].join('\n');
+  const lines = parseVttText(vtt);
+  equal(lines[0].text, 'Never gonna');
+  equal(lines[1].text, 'give');
+  equal(lines.at(-1).text, 'Never gonna let you down');
 });
 
 test('error detail keeps the last yt-dlp ERROR line without urls', () => {

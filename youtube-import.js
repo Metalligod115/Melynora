@@ -113,28 +113,91 @@ export function ytDlpErrorDetail(error) {
   return last.replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(0, 240);
 }
 
+function parseVttTime(value) {
+  const match = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})\.(\d{1,3})$/.exec(value.trim());
+  if (!match) return null;
+  const [, hours, minutes, seconds, fraction] = match;
+  return Number(hours || 0) * 3600 + Number(minutes) * 60 + Number(seconds) + Number(`0.${fraction}`);
+}
+
+function cleanVttText(text) {
+  return String(text ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Auto-generated captions arrive as a rolling window ("line one", then
+// "line one word two", …). Collapse those into single lines so the strip
+// shows each lyric line once instead of fragments of it.
+export function parseVttText(text) {
+  const lines = [];
+  for (const block of String(text ?? '').split(/\r?\n\r?\n+/)) {
+    const rows = block.split(/\r?\n/);
+    const timing = rows.findIndex((row) => row.includes('-->'));
+    if (timing < 0) continue;
+    const [rawStart, rawEnd] = rows[timing].split('-->');
+    const start = parseVttTime(rawStart);
+    const end = parseVttTime(rawEnd);
+    const lyric = cleanVttText(rows.slice(timing + 1).join(' '));
+    if (start === null || end === null || !lyric) continue;
+    const last = lines.at(-1);
+    if (last && (lyric === last.text || last.text.endsWith(lyric))) {
+      last.end = end;
+      continue;
+    }
+    if (last && lyric.startsWith(last.text)) {
+      last.end = end;
+      const rest = lyric.slice(last.text.length).trim();
+      if (rest) lines.push({ start, end, text: rest });
+      continue;
+    }
+    lines.push({ start, end, text: lyric });
+  }
+  return lines;
+}
+
 function sendJson(response, status, payload) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(payload));
 }
 
-export async function handleYoutubeImport(request, response) {
+async function readJsonBody(request, response) {
   let body = '';
   for await (const chunk of request) {
     body += chunk;
     if (body.length > 8192) {
       sendJson(response, 413, { error: 'That request was too large.' });
       request.destroy();
-      return;
+      return null;
     }
   }
-  let payload;
   try {
-    payload = JSON.parse(body);
+    return JSON.parse(body);
   } catch {
     sendJson(response, 400, { error: 'Send JSON like {"url": "https://www.youtube.com/watch?v=…"}' });
-    return;
+    return null;
   }
+}
+
+// Optional opt-in (YTDLP_COOKIES_FROM_BROWSER=chrome|edge|firefox|…): lets
+// yt-dlp use that browser's sign-in for age-restricted videos. Off by
+// default because it reads the browser's cookie store.
+function cookieArgs() {
+  const browser = /^(chrome|edge|firefox|brave|chromium|opera|vivaldi|safari)$/.test(process.env.YTDLP_COOKIES_FROM_BROWSER || '')
+    ? process.env.YTDLP_COOKIES_FROM_BROWSER
+    : null;
+  return browser ? ['--cookies-from-browser', browser] : [];
+}
+
+export async function handleYoutubeImport(request, response) {
+  const payload = await readJsonBody(request, response);
+  if (payload === null) return;
   const id = youtubeVideoId(payload?.url);
   if (!id) {
     sendJson(response, 400, { error: 'Paste a YouTube video URL, or an 11-character video ID.' });
@@ -142,18 +205,12 @@ export async function handleYoutubeImport(request, response) {
   }
   // Only the canonical URL built from the validated ID reaches yt-dlp.
   const url = `https://www.youtube.com/watch?v=${id}`;
-  // Optional opt-in (YTDLP_COOKIES_FROM_BROWSER=chrome|edge|firefox|…): lets
-  // yt-dlp use that browser's sign-in for age-restricted videos. Off by
-  // default because it reads the browser's cookie store.
-  const cookiesBrowser = /^(chrome|edge|firefox|brave|chromium|opera|vivaldi|safari)$/.test(process.env.YTDLP_COOKIES_FROM_BROWSER || '')
-    ? process.env.YTDLP_COOKIES_FROM_BROWSER
-    : null;
-  const cookieArgs = cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : [];
+  const cookies = cookieArgs();
   // Some videos only expose formats to certain player clients (or transiently
   // 403): retry once asking for alternate clients before giving up.
   const attempts = [
-    [...cookieArgs],
-    [...cookieArgs, '--retries', '3', '--fragment-retries', '3', '--extractor-args', 'youtube:player_client=web_safari,tv,android'],
+    [...cookies],
+    [...cookies, '--retries', '3', '--fragment-retries', '3', '--extractor-args', 'youtube:player_client=web_safari,tv,android'],
   ];
   const dir = await mkdtemp(join(tmpdir(), 'melynora-youtube-'));
   try {
@@ -211,6 +268,65 @@ export async function handleYoutubeImport(request, response) {
       const detail = ytDlpErrorDetail(error);
       console.error(`[youtube-import] ${id}: ${detail}`);
       sendJson(response, 502, { error: `Could not download audio for that video: ${detail}` });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// POST {"url": "..."} -> { lines: [{start, end, text}] } from the video's
+// English subtitles (manual subs preferred, auto-generated as fallback).
+// Absence of subtitles is not an error for the caller: it replies 404 and
+// the client simply loads the song without lyrics.
+export async function handleYoutubeLyrics(request, response) {
+  const payload = await readJsonBody(request, response);
+  if (payload === null) return;
+  const id = youtubeVideoId(payload?.url);
+  if (!id) {
+    sendJson(response, 400, { error: 'Paste a YouTube video URL, or an 11-character video ID.' });
+    return;
+  }
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const dir = await mkdtemp(join(tmpdir(), 'melynora-subs-'));
+  try {
+    let lastError = null;
+    for (const flag of ['--write-subs', '--write-auto-subs']) {
+      try {
+        await runYtDlp([
+          '--no-playlist', '--no-warnings', '--skip-download', ...cookieArgs(),
+          '--sub-langs', 'en.*', '--sub-format', 'vtt/best',
+          flag, '-o', join(dir, 'subs.%(ext)s'), url,
+        ], 2 * 60 * 1000);
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.statusCode !== 502) throw error;
+        lastError = error;
+        continue;
+      }
+      const files = (await readdir(dir)).filter((name) => /^subs\..*\.vtt$/.test(name));
+      if (!files.length) continue;
+      const lines = parseVttText(await readFile(join(dir, files[0]), 'utf8'));
+      if (lines.length) {
+        sendJson(response, 200, { lines });
+        return;
+      }
+    }
+    if (lastError && !response.writableEnded) {
+      const detail = ytDlpErrorDetail(lastError);
+      console.error(`[youtube-lyrics] ${id}: ${detail}`);
+      sendJson(response, 502, { error: `Could not fetch subtitles for that video: ${detail}` });
+      return;
+    }
+    sendJson(response, 404, { error: 'No English subtitles found for that video.' });
+  } catch (error) {
+    if (response.writableEnded) return;
+    if (error.code === 'ENOENT') {
+      sendJson(response, 503, { error: 'YouTube import is not available on this server: yt-dlp was not found.' });
+    } else if (error.statusCode === 504) {
+      sendJson(response, 504, { error: error.message });
+    } else {
+      const detail = ytDlpErrorDetail(error);
+      console.error(`[youtube-lyrics] ${id}: ${detail}`);
+      sendJson(response, 502, { error: `Could not fetch subtitles for that video: ${detail}` });
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

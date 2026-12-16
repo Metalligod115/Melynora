@@ -111,4 +111,12 @@ test('youtube import validates urls and reports a missing yt-dlp clearly', { tim
   assert.match((await missing.json()).error, /yt-dlp/);
   const bareId = await post({ url: 'dQw4w9WgXcQ' });
   assert.equal(bareId.status, 503);
+  const lyrics = (body) => fetch(`${address}/api/youtube/lyrics`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  assert.equal((await fetch(`${address}/api/youtube/lyrics`)).status, 405);
+  assert.equal((await lyrics({ url: 'https://example.com/watch?v=dQw4w9WgXcQ' })).status, 400);
+  assert.equal((await lyrics({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })).status, 503);
 });

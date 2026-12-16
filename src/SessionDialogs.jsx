@@ -86,13 +86,15 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
     setUploadError('');
   }
 
-  function submitUpload(event) {
+  async function submitUpload(event) {
     event.preventDefault();
     const { elements } = event.currentTarget;
     const file = elements.namedItem('song-file').files[0];
     const leadFile = split ? elements.namedItem('lead-file').files[0] : null;
+    const lyricsFile = elements.namedItem('lyrics-file')?.files?.[0] ?? null;
+    const lyrics = lyricsFile ? await lyricsFile.text().catch(() => null) : null;
     uploadDialog.current.close();
-    void onUpload({ title: file.name, file, leadFile, solo: sourceType === 'lead' });
+    void onUpload({ title: file.name, file, leadFile, solo: sourceType === 'lead', lyrics });
   }
 
   function removeHistoryEntry(id, title) {
@@ -157,6 +159,15 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
               onChange={() => setUploadError('')}
               required={split}
             />
+          </label>
+          <label>
+            Lyrics file (optional)
+            <input
+              id="lyrics-file"
+              type="file"
+              accept=".lrc,.srt,.vtt,.txt,text/plain"
+            />
+            <span className="file-drop-hint">Synced .lrc, .srt or .vtt, or plain text lines. Shown scrolling under the timeline as the song plays.</span>
           </label>
           <div>
             <p className="upload-drop-error" id="upload-drop-error" role="status">{uploadError}</p>

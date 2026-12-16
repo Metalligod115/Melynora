@@ -3,6 +3,7 @@ import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
+import { lyricIndexAt, parseLyrics } from './lyrics.js';
 import { drawTimeline, pitchRange, timeAtX, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
 
@@ -41,6 +42,8 @@ export function mountPracticeSession(root, dialogs) {
   let micCheckFrames = 0;
   let micMessage = '';
   let lastPaint = -Infinity;
+  let currentLyricIndex = -1;
+  let currentLyricEl = null;
   let dragSelection = null;
   let idleDeadline = 0;
   let idleTimer = 0;
@@ -146,6 +149,49 @@ export function mountPracticeSession(root, dialogs) {
     }
     $('guidance').textContent = guidance;
     drawTimeline(canvas, { duration, time: position, targets: song?.targets ?? [], samples, range: song?.range ?? [53, 69], loop, snippetLength, showNoteLabels: $('show-note-labels').checked });
+    updateLyrics(position);
+  }
+
+  function renderLyrics() {
+    const lines = song?.lyrics ?? [];
+    const list = $('lyrics-lines');
+    currentLyricIndex = -1;
+    currentLyricEl = null;
+    list.replaceChildren(...lines.map((line) => {
+      const item = document.createElement('li');
+      const span = document.createElement('span');
+      span.className = 'lyric-text';
+      span.textContent = line.text;
+      item.append(span);
+      return item;
+    }));
+    list.style.transform = '';
+    $('lyrics').hidden = !lines.length;
+    updateLyrics(position, true);
+  }
+
+  // Keeps the current lyric line centered in the strip: the list slides so
+  // the active line sits in the middle slot, and a fill shows its progress.
+  function updateLyrics(time, force = false) {
+    const lines = song?.lyrics;
+    if (!lines?.length) return;
+    const index = lyricIndexAt(lines, time);
+    const list = $('lyrics-lines');
+    if (force || index !== currentLyricIndex) {
+      currentLyricEl?.classList.remove('is-current');
+      currentLyricEl?.style.removeProperty('--p');
+      currentLyricIndex = index;
+      currentLyricEl = index >= 0 ? list.children[index] ?? null : null;
+      currentLyricEl?.classList.add('is-current');
+      const lineHeight = list.children[0]?.offsetHeight || 32;
+      const centered = Math.max(0, index);
+      list.style.transform = `translateY(${-(centered - 1) * lineHeight}px)`;
+    }
+    if (currentLyricEl && index >= 0) {
+      const line = lines[index];
+      const progress = Math.min(1, Math.max(0, (time - line.start) / Math.max(0.1, line.end - line.start)));
+      currentLyricEl.style.setProperty('--p', Math.round(progress * 100));
+    }
   }
 
   function resetSamples(floor = 0) {
@@ -253,6 +299,9 @@ export function mountPracticeSession(root, dialogs) {
     transport.clear();
     transport.setRate(1);
     $('song-title').textContent = 'No audio loaded';
+    $('lyrics').hidden = true;
+    currentLyricIndex = -1;
+    currentLyricEl = null;
     $('preparation').textContent = message;
     $('progress').hidden = true;
     $('try-demo').hidden = false;
@@ -278,7 +327,7 @@ export function mountPracticeSession(root, dialogs) {
     idleTimer = setTimeout(() => endSession(idleMessage), SESSION_IDLE_MS);
   }
 
-  async function loadSong({ title, file, leadFile, solo = false, demo = null }) {
+  async function loadSong({ title, file, leadFile, solo = false, demo = null, lyrics = null }) {
     endSession('Opening audio…');
     const controller = new AbortController();
     const { signal } = controller;
@@ -314,6 +363,7 @@ export function mountPracticeSession(root, dialogs) {
       targets = targets.map(quantizePitch);
       song = {
         id: identity, title, hasLead: Boolean(leadFile), targets, range: pitchRange(targets), duration,
+        lyrics: parseLyrics(lyrics, duration),
         metrics, preparationMs: performance.now() - started,
         knownReference,
       };
@@ -328,6 +378,7 @@ export function mountPracticeSession(root, dialogs) {
         : metrics ? 'Too little reliable reference pitch for a score. You can still practice or listen.'
         : 'Listening and loop practice available. Load an isolated lead vocal to use pitch feedback.';
       $('preparation').textContent = description + (saved ? ` · ${saved} saved ${saved === 1 ? 'result' : 'results'}` : '');
+      renderLyrics();
       $('try-demo').hidden = Boolean(demo);
       if (song.knownReference) {
         const reference = song.knownReference;
@@ -350,7 +401,15 @@ export function mountPracticeSession(root, dialogs) {
 
   function loadDemo() {
     const demo = createDemo();
-    void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo });
+    // Timed to the demo melody's phrases (beat = 0.625s at 96bpm).
+    const lyrics = [
+      { start: 2.2, end: 8.1, text: 'Evening light on the melody' },
+      { start: 8.1, end: 13.1, text: 'Follow every note as it rises' },
+      { start: 13.1, end: 18.1, text: 'Sing the line and hold it steady' },
+      { start: 18.1, end: 23.1, text: 'Loop the section, take it slower' },
+      { start: 23.1, end: 25, text: 'Then sing it through for a score' },
+    ];
+    void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo, lyrics });
   }
 
   function setMode(nextMode) {

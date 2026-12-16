@@ -28,6 +28,18 @@ export default function YoutubeImport({ onImport }) {
       button.disabled = true;
       input.disabled = true;
       status.textContent = 'Downloading audio from YouTube…';
+      // Subtitles fetch in parallel with the audio; missing/unavailable
+      // subtitles just mean the song loads without a lyric strip.
+      const lyricsPromise = fetch('/api/youtube/lyrics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: controller.signal,
+      }).then(async (res) => {
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return data?.lines?.length ? data.lines : null;
+      }).catch(() => null);
       try {
         const response = await fetch('/api/youtube', {
           method: 'POST',
@@ -52,8 +64,9 @@ export default function YoutubeImport({ onImport }) {
         } catch { /* keep the fallback title */ }
         title = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '').trim() || 'YouTube audio';
         const file = new File([blob], `${title}.${EXTENSIONS[type] || 'm4a'}`, { type });
+        const lyrics = await lyricsPromise;
         status.textContent = '';
-        onImport({ title, file, leadFile: null, solo: true });
+        onImport({ title, file, leadFile: null, solo: true, lyrics });
       } catch (error) {
         if (controller.signal.aborted) return;
         status.textContent = error instanceof TypeError

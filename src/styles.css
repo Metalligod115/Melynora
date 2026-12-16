@@ -79,6 +79,24 @@ h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -
 canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; background: #12141a; border: 1px solid #2d303a; border-radius: 9px; touch-action: none; }
 .studio input[type="range"] { margin-top: 12px; }
 .timeline-footer { min-height: 39px; flex-wrap: wrap; }
+.lyrics { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 4px; }
+.lyrics-window {
+  height: calc(3 * 1.75em); overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent, black 25%, black 75%, transparent);
+  mask-image: linear-gradient(transparent, black 25%, black 75%, transparent);
+}
+.lyrics-lines { list-style: none; margin: 0; padding: 0; transition: transform .45s ease; }
+.lyrics-lines li {
+  height: 1.75em; line-height: 1.75; padding: 0 12px; text-align: center;
+  font-size: 1.05rem; color: var(--muted); opacity: .45;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lyrics-lines li.is-current { opacity: 1; font-weight: 650; }
+.lyrics-lines li.is-current .lyric-text {
+  background-image: linear-gradient(90deg, #eaffb5, var(--accent) calc(var(--p, 0) * 1%), var(--muted) 0);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+}
 .numbers { font: .83rem ui-monospace, monospace; color: var(--muted); }
 .feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: .8rem; }
 .feedback span { color: var(--muted); }

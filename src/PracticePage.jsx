@@ -70,6 +70,11 @@ export default function PracticePage() {
               </div>
               <button type="button" className="button quiet" id="flag" disabled>Flag target</button>
             </div>
+            <div id="lyrics" className="lyrics" hidden aria-label="Lyrics">
+              <div className="lyrics-window">
+                <ol id="lyrics-lines" className="lyrics-lines" />
+              </div>
+            </div>
           </section>
 
           <section className="panel controls" aria-labelledby="mode-title">
