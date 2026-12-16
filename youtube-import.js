@@ -101,6 +101,18 @@ function runYtDlp(args, timeoutMs = 5 * 60 * 1000) {
   });
 }
 
+// The last ERROR line yt-dlp printed, cleaned up for display. This is what
+// separates "age-restricted (needs cookies)" from "unavailable" from
+// "no formats (PO token required)" — all of which look identical otherwise.
+export function ytDlpErrorDetail(error) {
+  const lines = String(error?.message || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('ERROR:'));
+  const last = lines.at(-1)?.replace(/^ERROR:\s*/, '') || 'yt-dlp reported an error.';
+  return last.replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(0, 240);
+}
+
 function sendJson(response, status, payload) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(payload));
@@ -130,21 +142,49 @@ export async function handleYoutubeImport(request, response) {
   }
   // Only the canonical URL built from the validated ID reaches yt-dlp.
   const url = `https://www.youtube.com/watch?v=${id}`;
+  // Optional opt-in (YTDLP_COOKIES_FROM_BROWSER=chrome|edge|firefox|…): lets
+  // yt-dlp use that browser's sign-in for age-restricted videos. Off by
+  // default because it reads the browser's cookie store.
+  const cookiesBrowser = /^(chrome|edge|firefox|brave|chromium|opera|vivaldi|safari)$/.test(process.env.YTDLP_COOKIES_FROM_BROWSER || '')
+    ? process.env.YTDLP_COOKIES_FROM_BROWSER
+    : null;
+  const cookieArgs = cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : [];
+  // Some videos only expose formats to certain player clients (or transiently
+  // 403): retry once asking for alternate clients before giving up.
+  const attempts = [
+    [...cookieArgs],
+    [...cookieArgs, '--retries', '3', '--fragment-retries', '3', '--extractor-args', 'youtube:player_client=web_safari,tv,android'],
+  ];
   const dir = await mkdtemp(join(tmpdir(), 'melynora-youtube-'));
   try {
-    const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', '--dump-single-json', url]));
-    if (Number.isFinite(info.duration) && info.duration > MAX_IMPORT_SECONDS) {
-      const minutes = Math.round(info.duration / 60);
-      sendJson(response, 400, { error: `That video is about ${minutes} minutes long. Melynora can load audio up to 15 minutes; trim it first or upload a shorter file.` });
-      return;
+    let info;
+    let downloaded = false;
+    let lastError = null;
+    for (const extraArgs of attempts) {
+      try {
+        info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...extraArgs, '--dump-single-json', url]));
+        if (Number.isFinite(info.duration) && info.duration > MAX_IMPORT_SECONDS) {
+          const minutes = Math.round(info.duration / 60);
+          sendJson(response, 400, { error: `That video is about ${minutes} minutes long. Melynora can load audio up to 15 minutes; trim it first or upload a shorter file.` });
+          return;
+        }
+        await runYtDlp([
+          '--no-playlist', '--no-warnings', '--max-filesize', '100M', ...extraArgs,
+          // Audio-only first; fall back to a muxed file (its audio track is what
+          // the app plays/decodes) for videos where YouTube only offers those.
+          '-f', 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best[ext=mp4]/best',
+          '-o', join(dir, 'audio.%(ext)s'), url,
+        ]);
+        downloaded = true;
+        break;
+      } catch (error) {
+        // Only yt-dlp's own failures (502) get the alternate-client retry;
+        // missing binary (ENOENT), timeouts and the length cap do not.
+        if (error.code === 'ENOENT' || error.statusCode !== 502) throw error;
+        lastError = error;
+      }
     }
-    await runYtDlp([
-      '--no-playlist', '--no-warnings', '--max-filesize', '100M',
-      // Audio-only first; fall back to a muxed file (its audio track is what
-      // the app plays/decodes) for videos where YouTube only offers those.
-      '-f', 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best[ext=mp4]/best',
-      '-o', join(dir, 'audio.%(ext)s'), url,
-    ]);
+    if (!downloaded) throw lastError ?? Object.assign(new Error('yt-dlp produced no audio file.'), { statusCode: 502 });
     const files = (await readdir(dir)).filter((name) => /^audio\.[A-Za-z0-9]+$/.test(name));
     if (!files.length) throw Object.assign(new Error('yt-dlp produced no audio file.'), { statusCode: 502 });
     const bytes = await readFile(join(dir, files[0]));
@@ -168,7 +208,9 @@ export async function handleYoutubeImport(request, response) {
     } else if (error.statusCode === 400 || error.statusCode === 413 || error.statusCode === 504) {
       sendJson(response, error.statusCode, { error: error.message });
     } else {
-      sendJson(response, 502, { error: 'Could not download audio for that video. It may be unavailable, age-restricted or region-locked, or yt-dlp may need updating (pip install -U yt-dlp).' });
+      const detail = ytDlpErrorDetail(error);
+      console.error(`[youtube-import] ${id}: ${detail}`);
+      sendJson(response, 502, { error: `Could not download audio for that video: ${detail}` });
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

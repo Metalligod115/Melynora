@@ -109,9 +109,12 @@ export function mountPracticeSession(root, dialogs) {
     $('mic').disabled = !ready;
     const selecting = ready && practice && $('loop').checked;
     canvas.style.cursor = selecting ? 'crosshair' : '';
-    $('timeline-hint').textContent = selecting
-      ? 'Drag across the timeline to choose the section to repeat. Scroll to zoom.'
-      : 'Scroll over the timeline to change the visible time range.';
+    const hint = $('timeline-hint');
+    if (hint) {
+      hint.textContent = selecting
+        ? 'Drag across the timeline to choose the section to repeat. Scroll to zoom.'
+        : 'Scroll over the timeline to change the visible time range.';
+    }
     $('mic').textContent = micController ? (microphone ? 'Turn off' : 'Cancel') : 'Enable mic';
     $('mic-status').textContent = micMessage || 'Headphones help keep playback out of the mic.';
     $('pitch-caption').textContent = hasReference() ? 'Follow the reference melody as the song plays.'
