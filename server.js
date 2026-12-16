@@ -1,0 +1,63 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
+import { createServer } from 'node:http';
+
+const port = Number(process.env.PORT ?? 4173);
+const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+const testPassword = process.env.MELYNORA_TEST_PASSWORD;
+if (testPassword === '') throw new Error('MELYNORA_TEST_PASSWORD is set but empty.');
+const hash = (bytes) => createHash('sha256').update(bytes).digest();
+const testCredentials = testPassword === undefined ? null : hash(`tester:${testPassword}`);
+const dist = new URL('./dist/', import.meta.url);
+
+try {
+  await access(new URL('index.html', dist));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+  console.error('The production build is missing. Run npm run build before starting the server.');
+  process.exit(1);
+}
+
+const server = createServer(async (request, response) => {
+  if (testCredentials) {
+    const credentials = /^Basic ([a-z0-9+/]+=*)$/i.exec(request.headers.authorization ?? '')?.[1];
+    if (!credentials || !timingSafeEqual(hash(Buffer.from(credentials, 'base64')), testCredentials)) {
+      response.writeHead(401, {
+        'WWW-Authenticate': 'Basic realm="Melynora private test", charset="UTF-8"',
+        'Cache-Control': 'no-store',
+      }).end();
+      return;
+    }
+  }
+  const path = request.url?.split('?')[0];
+  const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css)$/.test(path) && path.slice(1);
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
+  if (!file) {
+    response.writeHead(404).end();
+    return;
+  }
+
+  const asset = new URL(file, dist);
+  try {
+    const { size } = await stat(asset);
+    response.writeHead(200, {
+      'Content-Type': `${types[file.split('.').at(-1)]}; charset=utf-8`,
+      'Content-Length': size,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (request.method === 'HEAD') response.end();
+    else createReadStream(asset).on('error', () => response.destroy()).pipe(response);
+  } catch (error) {
+    response.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
+  }
+});
+
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Melynora is running at http://127.0.0.1:${server.address().port}`);
+  if (testCredentials) console.log('Shared tester access is enabled.');
+});

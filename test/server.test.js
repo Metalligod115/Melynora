@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import test, { after, before } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+
+let deployment;
+let assets;
+
+before(async () => {
+  deployment = await mkdtemp(join(tmpdir(), 'melynora-server-test-'));
+  const outDir = join(deployment, 'dist');
+  await build({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    logLevel: 'warn',
+    build: { outDir, emptyOutDir: false },
+  });
+  await copyFile(new URL('../server.js', import.meta.url), join(deployment, 'server.mjs'));
+  assets = await readdir(join(outDir, 'assets'));
+});
+
+after(async () => {
+  if (deployment) await rm(deployment, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+});
+
+function assetPath(prefix, extension) {
+  const name = assets.find((asset) => asset.startsWith(`${prefix}-`) && asset.endsWith(`.${extension}`));
+  assert.ok(name, `The Vite build emits ${prefix} as a ${extension} asset`);
+  return `/assets/${name}`;
+}
+
+async function startServer(t, password) {
+  const env = { ...process.env, PORT: '0' };
+  delete env.MELYNORA_TEST_PASSWORD;
+  if (password !== undefined) env.MELYNORA_TEST_PASSWORD = password;
+  const child = spawn(process.execPath, [join(deployment, 'server.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: child.stdout });
+  t.after(async () => {
+    lines.close();
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+  });
+  for await (const line of lines) {
+    const address = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (address) return address;
+  }
+  throw new Error('The loopback server stopped before listening.');
+}
+
+test('serves the Vite build locally with no upload endpoint', { timeout: 5000 }, async (t) => {
+  const address = await startServer(t);
+  const page = await fetch(address);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes(assetPath('index', 'js')));
+  const styles = assetPath('index', 'css');
+  assert.ok(html.includes(styles));
+  const css = await fetch(`${address}${styles}`);
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get('content-type'), /^text\/css\b/);
+  assert.equal((await fetch(address, { method: 'POST', body: 'audio' })).status, 405);
+  assert.equal((await fetch(`${address}/package.json`)).status, 404);
+  assert.equal((await fetch(`${address}/assets/unknown.js`)).status, 404);
+});
+
+test('the shared tester password protects the page and its browser modules', { timeout: 5000 }, async (t) => {
+  const password = 'integration-test-password';
+  const address = await startServer(t, password);
+  const authorization = (user, value) => ({ Authorization: `Basic ${Buffer.from(`${user}:${value}`).toString('base64')}` });
+  const anonymous = await fetch(address);
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.headers.get('www-authenticate'), /Basic realm="Melynora private test"/);
+  assert.equal((await fetch(address, { headers: authorization('tester', 'incorrect') })).status, 401);
+  assert.equal((await fetch(address, { headers: authorization('other', password) })).status, 401);
+  const headers = authorization('tester', password);
+  assert.equal((await fetch(address, { headers })).status, 200);
+  for (const prefix of ['index', 'prepare-worker', 'mic-worklet']) {
+    const url = `${address}${assetPath(prefix, 'js')}`;
+    assert.equal((await fetch(url)).status, 401);
+    const response = await fetch(url, { headers, method: 'HEAD' });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^text\/javascript\b/);
+  }
+});

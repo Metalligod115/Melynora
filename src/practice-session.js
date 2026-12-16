@@ -1,0 +1,568 @@
+import { createDemo } from './demo.js';
+import { readHistory, saveSongEntry } from './history.js';
+import { classifyMicFrame, openMicrophone } from './microphone.js';
+import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
+import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
+import { drawTimeline, pitchRange } from './timeline.js';
+import { createTransport } from './transport.js';
+
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+const idleMessage = 'The session expired after 30 minutes without interaction. Load audio to start again.';
+const percent = (ratio) => `${Math.round(ratio * 100)}%`;
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+const afterCheck = 'Mic check passed. Headphones help keep playback out of the mic.';
+
+export function mountPracticeSession(root, dialogs) {
+  const elements = new Map(Array.from(root.querySelectorAll('[id]'), (element) => [element.id, element]));
+  const $ = (id) => elements.get(id);
+  const mainAudio = $('main-audio');
+  const leadAudio = $('lead-audio');
+  const canvas = $('timeline');
+  const bindings = new AbortController();
+  const { signal } = bindings;
+
+  let song = null;
+  let loading = null;
+  let mode = 'practice';
+  let loop = null;
+  let rate = 1;
+  let position = 0;
+  let snippetLength = 5;
+  let scoredRun = false;
+  let samples = [];
+  let captureFloor = 0;
+  let latest = null;
+  let runMetrics = null;
+  let lastResult = null;
+  let repetition = 0;
+  let micController = null;
+  let microphone = null;
+  let micChecked = false;
+  let micCheckFrames = 0;
+  let micMessage = '';
+  let lastPaint = -Infinity;
+  let idleDeadline = 0;
+  let idleTimer = 0;
+
+  const transport = createTransport(mainAudio, leadAudio, {
+    signal,
+    onTick(time) {
+      if (signal.aborted) return;
+      position = time;
+      if (!transport.isPlaying() || performance.now() - lastPaint >= 45) paint();
+    },
+    onRepetition() {
+      if (mode !== 'practice' || !loop) return;
+      repetition += 1;
+      if (samples.some(Boolean)) showResult('practice', `Repetition ${repetition}`, loop);
+      resetSamples(loop.start);
+    },
+    onEnd() {
+      if (scoredRun) finishScored();
+      else {
+        if (mode === 'practice' && samples.some(Boolean)) showResult('practice', 'Practice feedback');
+        renderControls();
+        paint();
+      }
+    },
+    onError(message) {
+      status(message);
+      renderControls();
+    },
+  });
+
+  function status(message = '') {
+    $('playback-status').textContent = message;
+    $('playback-status').hidden = !message;
+  }
+
+  function hasReference() {
+    return Boolean(song?.metrics?.targetFrames);
+  }
+
+  function canScore() {
+    return (song?.metrics?.targetFrames ?? 0) >= SCORING.minimumTargetFrames;
+  }
+
+  function renderControls() {
+    const ready = Boolean(song);
+    const practice = mode === 'practice';
+    const playing = transport.isPlaying();
+    $('practice').setAttribute('aria-pressed', practice);
+    $('sing').setAttribute('aria-pressed', !practice);
+    $('mode-description').textContent = practice
+      ? 'Listen or repeat a section. Enable the mic for live feedback.'
+      : 'Check your mic before singing through the song for a pitch score.';
+    $('practice-controls').hidden = !practice;
+    $('end-session').disabled = !ready && !loading;
+    $('position').disabled = !ready || !practice;
+    $('loop').disabled = !ready || transport.duration < 0.5;
+    $('loop-fields').hidden = !$('loop').checked;
+    $('speed').disabled = !ready || !transport.metrics().preservesPitch;
+    $('lead-volume').disabled = !song?.hasLead;
+    $('export').disabled = !ready;
+    $('play').disabled = !ready || (!practice && !playing && (!canScore() || !micChecked));
+    $('play').textContent = playing ? 'Ⅱ Pause' : '▶ Play';
+    $('finish').hidden = !scoredRun;
+    $('mic-delay').disabled = scoredRun || playing;
+    $('mic').disabled = !ready;
+    $('mic').textContent = micController ? (microphone ? 'Turn off' : 'Cancel') : 'Enable mic';
+    $('mic-status').textContent = micMessage || 'Headphones help keep playback out of the mic.';
+    $('pitch-caption').textContent = hasReference() ? 'Follow the reference melody as the song plays.'
+      : ready ? 'Load an isolated lead vocal to see a reference melody.' : 'Load audio to start a session.';
+  }
+
+  function paint() {
+    lastPaint = performance.now();
+    const duration = transport.duration;
+    $('position').value = position;
+    $('time').textContent = `${clock(position)} / ${clock(duration)}`;
+    const target = song?.targets[Math.floor(position / FRAME_SECONDS)];
+    const frame = latest;
+    $('target').textContent = pitchName(target);
+    $('voice').textContent = pitchName(frame?.hz);
+    $('flag').disabled = !target;
+    let guidance = micChecked ? 'Ready to sing' : 'Ready to listen';
+    if (transport.isPlaying()) {
+      if (loop && position < loop.start) guidance = 'Lead-in';
+      else if (!target) guidance = 'No target pitch';
+      else if (!micChecked) guidance = 'Mic check needed';
+      else if (frame?.status === 'uncertain') guidance = 'Input unclear';
+      else if (frame?.status !== 'voiced') guidance = 'Listening';
+      else {
+        const cents = comparePitch(frame.hz, song.targets[Math.floor(frame.time / FRAME_SECONDS)]);
+        guidance = cents === null ? 'Listening' : Math.abs(cents) <= SCORING.fullCreditCents ? 'On pitch'
+          : cents > 0 ? 'Sharp' : 'Flat';
+      }
+    }
+    $('guidance').textContent = guidance;
+    drawTimeline(canvas, { duration, time: position, targets: song?.targets ?? [], samples, range: song?.range ?? [53, 69], loop, snippetLength, showNoteLabels: $('show-note-labels').checked });
+  }
+
+  function resetSamples(floor = 0) {
+    samples = [];
+    latest = null;
+    captureFloor = floor;
+    runMetrics = { frames: 0, voiced: 0, silent: 0, uncertain: 0, peakRms: 0, totalFrameAgeMs: 0, maxFrameAgeMs: 0 };
+  }
+
+  function stopMic(message = '') {
+    micController?.abort();
+    microphone?.close();
+    microphone = null;
+    micController = null;
+    micChecked = false;
+    micCheckFrames = 0;
+    latest = null;
+    micMessage = message;
+    $('mic-level').value = 0;
+  }
+
+  function receiveMic(frame) {
+    $('mic-level').value = Math.min(1, Math.sqrt(frame.rms * 4));
+    const quality = classifyMicFrame(frame);
+    if (!micChecked) {
+      micCheckFrames = quality === 'voiced' ? micCheckFrames + 1 : 0;
+      if (micCheckFrames >= 4) {
+        micChecked = true;
+        micMessage = afterCheck;
+        renderControls();
+      }
+    }
+    const correction = Number($('mic-delay').value) / 1000;
+    const delay = Number.isFinite(correction) ? Math.min(0.5, Math.max(-0.5, correction)) : 0;
+    const mediaTime = transport.position();
+    const time = Math.min(mediaTime, mediaTime - (frame.delaySeconds + delay) * rate);
+    const sample = { hz: quality === 'voiced' ? frame.hz : null, status: quality, time };
+    if (transport.isPlaying() && !mainAudio.paused && !mainAudio.seeking && micChecked) {
+      if (time < captureFloor || (loop && (time < loop.start || time >= loop.end))) return;
+      const index = Math.floor(time / FRAME_SECONDS);
+      if (index < song.targets.length) {
+        const error = Math.abs(time - (index + 0.5) * FRAME_SECONDS);
+        if (!samples[index] || error < samples[index].error) samples[index] = { ...sample, error };
+      }
+      runMetrics.frames += 1;
+      runMetrics[quality] += 1;
+      runMetrics.peakRms = Math.max(runMetrics.peakRms, frame.rms);
+      runMetrics.totalFrameAgeMs += frame.delaySeconds * 1000;
+      runMetrics.maxFrameAgeMs = Math.max(runMetrics.maxFrameAgeMs, frame.delaySeconds * 1000);
+    }
+    latest = sample;
+    if (!transport.isPlaying() && performance.now() - lastPaint >= 60) paint();
+  }
+
+  async function toggleMic() {
+    if (micController) {
+      stopMic();
+      if (scoredRun) {
+        transport.pause();
+        status('Enable the mic and pass the input check to resume scoring.');
+      }
+      renderControls();
+      paint();
+      return;
+    }
+    const controller = new AbortController();
+    micController = controller;
+    micMessage = 'Requesting microphone access…';
+    renderControls();
+    try {
+      microphone = await openMicrophone(receiveMic, (message) => {
+        if (micController !== controller) return;
+        stopMic(message);
+        if (scoredRun) transport.pause();
+        renderControls();
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      micMessage = 'Sing or hum a steady note to check the input.';
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      stopMic(error.name === 'NotAllowedError' ? 'Microphone permission was denied. Allow access in your browser and try again.'
+        : error.name === 'NotFoundError' ? 'No microphone was found. Connect one and try again.' : error.message);
+    }
+    renderControls();
+  }
+
+  function releaseSession() {
+    clearTimeout(idleTimer);
+    idleDeadline = 0;
+    loading?.abort();
+    loading = null;
+    stopMic();
+  }
+
+  function endSession(message = 'Upload audio or load the demo to start a new session.') {
+    releaseSession();
+    song = null;
+    loop = null;
+    rate = 1;
+    scoredRun = false;
+    lastResult = null;
+    repetition = 0;
+    resetSamples();
+    transport.clear();
+    transport.setRate(1);
+    $('song-title').textContent = 'No audio loaded';
+    $('preparation').textContent = message;
+    $('progress').hidden = true;
+    $('try-demo').hidden = false;
+    $('results').hidden = true;
+    $('diagnostic-summary').textContent = '';
+    $('loop').checked = false;
+    $('speed').value = '1';
+    dialogs.resetUpload();
+    status();
+    renderControls();
+    paint();
+  }
+
+  function expireIdleSession() {
+    if (idleDeadline && Date.now() >= idleDeadline) endSession(idleMessage);
+  }
+
+  function markSessionActivity() {
+    expireIdleSession();
+    if (!song && !loading) return;
+    clearTimeout(idleTimer);
+    idleDeadline = Date.now() + SESSION_IDLE_MS;
+    idleTimer = setTimeout(() => endSession(idleMessage), SESSION_IDLE_MS);
+  }
+
+  async function loadSong({ title, file, leadFile, solo = false, demo = null }) {
+    endSession('Opening audio…');
+    const controller = new AbortController();
+    const { signal } = controller;
+    loading = controller;
+    markSessionActivity();
+    $('song-title').textContent = title;
+    $('progress').value = 0;
+    $('progress').hidden = false;
+    $('try-demo').hidden = true;
+    renderControls();
+    const started = performance.now();
+    try {
+      if ([file, leadFile].some((item) => item?.size > MAX_AUDIO_BYTES)) throw new Error('Choose audio files up to 100 MB each.');
+      await transport.load(file, leadFile);
+      signal.throwIfAborted();
+      const duration = transport.duration;
+      if (duration > MAX_DURATION || (leadFile && leadAudio.duration > MAX_DURATION)) {
+        throw new Error('Choose audio up to 15 minutes long.');
+      }
+      const identity = demo ? 'evening-light-v1' : await identifySong(file, signal);
+      let targets = [];
+      let metrics = null;
+      if (leadFile || solo) {
+        $('preparation').textContent = 'Extracting reference pitch…';
+        ({ targets, metrics } = await analyzeLead(leadFile ?? file, signal, (value) => { $('progress').value = value; }));
+        targets.length = Math.min(targets.length, Math.ceil(duration / FRAME_SECONDS));
+        metrics.targetFrames = targets.filter(Boolean).length;
+        metrics.totalFrames = targets.length;
+        metrics.targetCoverage = targets.length ? metrics.targetFrames / targets.length : 0;
+      }
+      signal.throwIfAborted();
+      const knownReference = demo ? compareKnownReference(targets, demo.notes, FRAME_SECONDS) : null;
+      targets = targets.map(quantizePitch);
+      song = {
+        id: identity, title, hasLead: Boolean(leadFile), targets, range: pitchRange(targets), duration,
+        metrics, preparationMs: performance.now() - started,
+        knownReference,
+      };
+      $('position').max = duration;
+      $('loop-start').value = '0';
+      $('loop-end').value = Math.min(duration, 8).toFixed(2);
+      $('loop-start').max = duration;
+      $('loop-end').max = duration;
+      transport.setLeadVolume(Number($('lead-volume').value) / 100);
+      const saved = readHistory()[identity]?.results.length ?? 0;
+      const description = canScore() ? `${demo ? 'Known-pitch demo' : 'Lead reference ready'} · ${clock(duration)}`
+        : metrics ? 'Too little reliable reference pitch for a score. You can still practice or listen.'
+        : 'Listening and loop practice available. Load an isolated lead vocal to use pitch feedback.';
+      $('preparation').textContent = description + (saved ? ` · ${saved} saved ${saved === 1 ? 'result' : 'results'}` : '');
+      $('try-demo').hidden = Boolean(demo);
+      if (song.knownReference) {
+        const reference = song.knownReference;
+        $('diagnostic-summary').textContent = `Demo extraction found ${reference.detected} of ${reference.expected} stable reference frames. Maximum pitch error was ${reference.maximumAbsoluteCents.toFixed(1)} cents.`;
+      }
+      setMode('practice');
+    } catch (error) {
+      if (signal.aborted) return;
+      const message = error.name === 'EncodingError' ? 'The lead vocal could not be decoded. Try a different audio file.' : error.message;
+      endSession(`${message} You can upload again or load the demo.`);
+    } finally {
+      if (loading === controller) {
+        loading = null;
+        $('progress').hidden = true;
+        renderControls();
+        paint();
+      }
+    }
+  }
+
+  function loadDemo() {
+    const demo = createDemo();
+    void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo });
+  }
+
+  function setMode(nextMode) {
+    transport.pause();
+    mode = nextMode;
+    loop = null;
+    scoredRun = false;
+    repetition = 0;
+    rate = 1;
+    $('speed').value = '1';
+    $('loop').checked = false;
+    $('results').hidden = true;
+    transport.setLoop(null);
+    transport.setRate(rate);
+    resetSamples();
+    transport.seek(0);
+    status(mode === 'sing' && song && !canScore() ? 'Scoring needs more reliable reference pitch. Try a recording with an isolated lead vocal.' : '');
+    renderControls();
+    paint();
+  }
+
+  function applyLoop() {
+    if (!song) return;
+    const start = $('loop-start').valueAsNumber;
+    const end = Math.min($('loop-end').valueAsNumber, transport.duration);
+    if ($('loop').checked && !(start >= 0 && end - start >= 0.5 - 1e-8)) {
+      if (loop) {
+        $('loop-start').value = loop.start;
+        $('loop-end').value = loop.end;
+      } else $('loop').checked = false;
+      status('Choose a loop at least half a second long within the song.');
+      renderControls();
+      return;
+    }
+    transport.pause();
+    loop = $('loop').checked ? { start, end, leadIn: 1 } : null;
+    transport.setLoop(loop);
+    resetSamples(loop?.start ?? position);
+    repetition = 0;
+    $('results').hidden = true;
+    if (loop) transport.seek(Math.max(0, loop.start - loop.leadIn));
+    status();
+    renderControls();
+    paint();
+  }
+
+  async function togglePlayback() {
+    if (transport.isPlaying()) {
+      transport.pause();
+      renderControls();
+      return;
+    }
+    status();
+    if (mode === 'sing' && !scoredRun) {
+      scoredRun = true;
+      $('results').hidden = true;
+      resetSamples();
+      transport.seek(0);
+    } else if (mode === 'practice' && !loop && position >= transport.duration) {
+      resetSamples();
+      $('results').hidden = true;
+      transport.seek(0);
+    }
+    const pending = transport.play();
+    renderControls();
+    try {
+      await pending;
+    } catch {
+      if (signal.aborted) return;
+      status('Playback could not start. Check the audio device and try again.');
+    }
+    if (signal.aborted) return;
+    renderControls();
+    paint();
+  }
+
+  function showResult(kind, title, bounds) {
+    const result = summarize(song.targets, samples, bounds ?? { end: transport.duration });
+    const metrics = { ...runMetrics, meanFrameAgeMs: runMetrics.frames ? runMetrics.totalFrameAgeMs / runMetrics.frames : null };
+    lastResult = { kind, rate, bounds: bounds ?? null, ...result, microphone: metrics };
+    if (kind === 'practice') {
+      delete lastResult.score;
+      lastResult.sections = result.sections.map(({ score, ...section }) => ({ ...section, reliable: score !== null }));
+    }
+    const scored = kind === 'sing';
+    $('results-title').textContent = title;
+    $('result-score').textContent = scored ? (result.score === null ? 'Score withheld' : `${result.score} / 100`) : '';
+    $('result-message').textContent = !result.targetFrames ? 'This section has no reliable target pitch.'
+      : result.score === null ? `${percent(result.coverage)} of reference pitch was assessable. There was too little reliable pitch or microphone input for overall feedback.`
+      : `${percent(result.coverage)} of reference pitch was assessable.${scored ? ' Octave equivalents count as a match.' : ''}`;
+    $('result-actions').hidden = !scored;
+    $('result-sections').replaceChildren(...result.sections.filter((section) => section.targetFrames).map((section) => {
+      const row = document.createElement('li');
+      const label = document.createElement('b');
+      label.textContent = `${clock(section.start)}–${clock(section.end)}`;
+      const breakdown = section.score === null ? `Limited feedback · ${percent(section.coverage)} assessable`
+        : `${section.matched} matched · ${section.sharp} sharp · ${section.flat} flat · ${section.missed} missed frames`;
+      row.append(label, breakdown);
+      return row;
+    }));
+    $('results').hidden = false;
+    return result;
+  }
+
+  function finishScored() {
+    if (!scoredRun || !song) return;
+    scoredRun = false;
+    transport.pause();
+    const result = showResult('sing', 'Sing-along results');
+    try {
+      saveSongEntry(song, (entry) => entry.results.unshift({ date: new Date().toISOString(), score: result.score, coverage: result.coverage }));
+    } catch {
+      status('This browser could not save your score history.');
+    }
+    stopMic();
+    renderControls();
+    paint();
+  }
+
+  function flagTarget() {
+    const index = Math.floor(position / FRAME_SECONDS);
+    if (!song?.targets[index]) return;
+    try {
+      saveSongEntry(song, (entry) => {
+        if (!entry.flags.some((flag) => flag.frame === index)) {
+          entry.flags.push({ frame: index, time: (index + 0.5) * FRAME_SECONDS, hz: song.targets[index] });
+        }
+      });
+      status(`Flag saved at ${clock(position)}. It will be included in the validation report.`);
+    } catch {
+      status('This browser could not save your target flag.');
+    }
+  }
+
+  function exportReport() {
+    if (!song) return;
+    const report = {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      browser: navigator.userAgent,
+      recording: song.title,
+      durationSeconds: song.duration,
+      preparation: { elapsedMs: song.preparationMs, reference: song.metrics, knownReference: song.knownReference },
+      scoringSettings: SCORING,
+      configuredMicrophoneCorrectionMs: Number($('mic-delay').value),
+      playback: transport.metrics(),
+      lastResult,
+      targetFlags: readHistory()[song.id]?.flags ?? [],
+    };
+    const pointer = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = pointer;
+    anchor.download = `melynora-validation-${Date.now()}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(pointer), 1000);
+  }
+
+  function listen(target, event, handler, options) {
+    target.addEventListener(event, handler, { ...options, signal });
+  }
+
+  listen($('open-upload'), 'click', () => dialogs.openUpload());
+  listen($('open-history'), 'click', () => dialogs.openHistory());
+  listen($('try-demo'), 'click', loadDemo);
+  listen($('end-session'), 'click', () => endSession());
+  listen($('practice'), 'click', () => { if (mode !== 'practice') setMode('practice'); });
+  listen($('sing'), 'click', () => { if (mode !== 'sing') setMode('sing'); });
+  listen($('result-practice'), 'click', () => { setMode('practice'); $('practice').focus(); });
+  listen($('replay'), 'click', () => { setMode('sing'); $('mic').focus(); });
+  listen($('show-note-labels'), 'change', paint);
+  listen(canvas, 'wheel', (event) => {
+    if (!song || !event.deltaY) return;
+    event.preventDefault();
+    const maximum = Math.max(2.5, Math.ceil(transport.duration / 2.5) * 2.5);
+    snippetLength = Math.max(2.5, Math.min(maximum, snippetLength + Math.sign(event.deltaY) * 2.5));
+    paint();
+  }, { passive: false });
+  listen($('position'), 'input', () => {
+    const time = Number($('position').value);
+    const seek = loop ? Math.max(loop.start - loop.leadIn, Math.min(time, loop.end - 0.05)) : time;
+    captureFloor = seek;
+    latest = null;
+    transport.seek(seek);
+  });
+  for (const id of ['loop', 'loop-start', 'loop-end']) listen($(id), 'change', applyLoop);
+  listen($('speed'), 'change', () => {
+    rate = Number($('speed').value);
+    resetSamples(position);
+    transport.setRate(rate);
+  });
+  listen($('lead-volume'), 'input', () => {
+    const volume = Number($('lead-volume').value);
+    transport.setLeadVolume(volume / 100);
+    $('lead-value').textContent = `${volume}%`;
+  });
+  listen($('mic'), 'click', toggleMic);
+  listen($('play'), 'click', togglePlayback);
+  listen($('finish'), 'click', finishScored);
+  listen($('flag'), 'click', flagTarget);
+  listen($('export'), 'click', exportReport);
+  listen(window, 'pagehide', () => endSession());
+  listen(window, 'pointerdown', markSessionActivity, { passive: true });
+  listen(window, 'keydown', markSessionActivity);
+  listen(document, 'visibilitychange', expireIdleSession);
+  const resizeObserver = new ResizeObserver(paint);
+  resizeObserver.observe(canvas);
+  loadDemo();
+
+  return {
+    loadSong,
+    prepareRangeTest() {
+      transport.pause();
+      stopMic();
+      if (scoredRun) status('Enable the mic and pass the input check to resume scoring.');
+      renderControls();
+      paint();
+    },
+    dispose() {
+      bindings.abort();
+      resizeObserver.disconnect();
+      releaseSession();
+      transport.clear();
+    },
+  };
+}
