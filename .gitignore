@@ -4,3 +4,5 @@
 /yt-dlp.exe
 /yt-dlp
 /__pycache__/
+/.venv-bench/
+/bench-data/
