@@ -1,0 +1,992 @@
+[
+ {
+  "input": "musdb",
+  "model": "none (mix)",
+  "device": null,
+  "sdrMedian": -4.333637508849125,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 905,
+   "voicedRecall": 0.15951676528599606,
+   "falseTargetRate": 0.2850828729281768,
+   "rawPitchAccuracy": 0.08505917159763314,
+   "chromaAccuracy": 0.10182445759368837,
+   "octaveErrorRate": 0.10510046367851623,
+   "medianAbsCents": 2.6583995364943735
+  },
+  "extractMs": 1112.5553999999993
+ },
+ {
+  "input": "musdb",
+  "model": "true vocal stem",
+  "device": null,
+  "sdrMedian": 114.27282679803085,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4056,
+   "voicedRecall": 1,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0
+  },
+  "extractMs": 1163.2214999999997
+ },
+ {
+  "input": "low-voice",
+  "model": "none (mix)",
+  "device": null,
+  "sdrMedian": 1.231230011122222,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 585,
+   "voicedRecall": 0.9154704944178629,
+   "falseTargetRate": 0.018803418803418803,
+   "rawPitchAccuracy": 0.9154704944178629,
+   "chromaAccuracy": 0.9154704944178629,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 1.5983467019081774
+  },
+  "extractMs": 156.2046999999984
+ },
+ {
+  "input": "low-voice",
+  "model": "true vocal stem",
+  "device": null,
+  "sdrMedian": 126.81647775371216,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 653,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.039816232771822356,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2405376530860222
+  },
+  "extractMs": 162.8154999999988
+ },
+ {
+  "input": "high-voice",
+  "model": "none (mix)",
+  "device": null,
+  "sdrMedian": 2.2774542052345814,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 464,
+   "voicedRecall": 0.9172259507829977,
+   "falseTargetRate": 0.11637931034482758,
+   "rawPitchAccuracy": 0.9149888143176734,
+   "chromaAccuracy": 0.9149888143176734,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 2.2028346065973334
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 108,
+   "voicedRecall": 0.6067415730337079,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.6067415730337079,
+   "octaveErrorRate": 0.8703703703703703,
+   "medianAbsCents": 29.05252115091944
+  },
+  "extractMs": 132.09050000000025
+ },
+ {
+  "input": "high-voice",
+  "model": "true vocal stem",
+  "device": null,
+  "sdrMedian": 127.02278389648481,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 471,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.050955414012738856,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.21299411300556706
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 169,
+   "voicedRecall": 0.949438202247191,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9171597633136095,
+   "medianAbsCents": 30.764845617747145
+  },
+  "extractMs": 141.22129999999925
+ },
+ {
+  "input": "high-voice",
+  "model": "Kim_Vocal_2",
+  "device": "cuda",
+  "sdrMedian": 6.855052279702612,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 364,
+   "voicedRecall": 0.767337807606264,
+   "falseTargetRate": 0.057692307692307696,
+   "rawPitchAccuracy": 0.7449664429530202,
+   "chromaAccuracy": 0.7539149888143176,
+   "octaveErrorRate": 0.011661807580174927,
+   "medianAbsCents": 0.4182213673422259
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.90144818952032
+  },
+  "extractMs": 133.57740000000013
+ },
+ {
+  "input": "high-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "cpu",
+  "sdrMedian": 7.0914020176319035,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 364,
+   "voicedRecall": 0.767337807606264,
+   "falseTargetRate": 0.057692307692307696,
+   "rawPitchAccuracy": 0.7449664429530202,
+   "chromaAccuracy": 0.7539149888143176,
+   "octaveErrorRate": 0.011661807580174927,
+   "medianAbsCents": 0.41754999199360143
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.897956703944587
+  },
+  "extractMs": 120.16290000000117
+ },
+ {
+  "input": "high-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "dml",
+  "sdrMedian": 7.091401418124944,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 364,
+   "voicedRecall": 0.767337807606264,
+   "falseTargetRate": 0.057692307692307696,
+   "rawPitchAccuracy": 0.7449664429530202,
+   "chromaAccuracy": 0.7539149888143176,
+   "octaveErrorRate": 0.011661807580174927,
+   "medianAbsCents": 0.4175506014585246
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.89795973874914
+  },
+  "extractMs": 113.15630000000056
+ },
+ {
+  "input": "high-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "webgpu",
+  "sdrMedian": 7.091401797887821,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 364,
+   "voicedRecall": 0.767337807606264,
+   "falseTargetRate": 0.057692307692307696,
+   "rawPitchAccuracy": 0.7449664429530202,
+   "chromaAccuracy": 0.7539149888143176,
+   "octaveErrorRate": 0.011661807580174927,
+   "medianAbsCents": 0.41755589452355407
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.897946254210947
+  },
+  "extractMs": 143.46260000000075
+ },
+ {
+  "input": "high-voice",
+  "model": "UVR-MDX-NET-Voc_FT",
+  "device": "cuda",
+  "sdrMedian": 5.838526559658348,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 334,
+   "voicedRecall": 0.7002237136465325,
+   "falseTargetRate": 0.06287425149700598,
+   "rawPitchAccuracy": 0.6890380313199105,
+   "chromaAccuracy": 0.697986577181208,
+   "octaveErrorRate": 0.012779552715654952,
+   "medianAbsCents": 0.43771157733909266
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.573026024596658
+  },
+  "extractMs": 146.83159999999953
+ },
+ {
+  "input": "high-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "cpu",
+  "sdrMedian": 6.070054091119971,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 335,
+   "voicedRecall": 0.7024608501118568,
+   "falseTargetRate": 0.0626865671641791,
+   "rawPitchAccuracy": 0.6912751677852349,
+   "chromaAccuracy": 0.7002237136465325,
+   "octaveErrorRate": 0.012738853503184714,
+   "medianAbsCents": 0.43417908041579767
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.57200455387561
+  },
+  "extractMs": 112.27399999999943
+ },
+ {
+  "input": "high-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "dml",
+  "sdrMedian": 6.070050576268713,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 335,
+   "voicedRecall": 0.7024608501118568,
+   "falseTargetRate": 0.0626865671641791,
+   "rawPitchAccuracy": 0.6912751677852349,
+   "chromaAccuracy": 0.7002237136465325,
+   "octaveErrorRate": 0.012738853503184714,
+   "medianAbsCents": 0.43419895387051
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.57199576668222
+  },
+  "extractMs": 134.10339999999997
+ },
+ {
+  "input": "high-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "webgpu",
+  "sdrMedian": 6.070051552427529,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 335,
+   "voicedRecall": 0.7024608501118568,
+   "falseTargetRate": 0.0626865671641791,
+   "rawPitchAccuracy": 0.6912751677852349,
+   "chromaAccuracy": 0.7002237136465325,
+   "octaveErrorRate": 0.012738853503184714,
+   "medianAbsCents": 0.4341978203348316
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.571996655540605
+  },
+  "extractMs": 113.35579999999936
+ },
+ {
+  "input": "high-voice",
+  "model": "htdemucs",
+  "device": "cuda",
+  "sdrMedian": 13.881814976022937,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 452,
+   "voicedRecall": 0.959731543624161,
+   "falseTargetRate": 0.05088495575221239,
+   "rawPitchAccuracy": 0.959731543624161,
+   "chromaAccuracy": 0.959731543624161,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.31779304609379355
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.567327465822398
+  },
+  "extractMs": 112.20659999999953
+ },
+ {
+  "input": "high-voice",
+  "model": "htdemucs_ft",
+  "device": "cuda",
+  "sdrMedian": 23.140222632822542,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 472,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.05296610169491525,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2964926665716937
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 30.796999996313417
+  },
+  "extractMs": 167.4294000000009
+ },
+ {
+  "input": "high-voice",
+  "model": "model_bs_roformer_ep_317_sdr_12.9755",
+  "device": "cuda",
+  "sdrMedian": -3.134506446411394e-7,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 0,
+   "voicedRecall": 0,
+   "falseTargetRate": null,
+   "rawPitchAccuracy": 0,
+   "chromaAccuracy": 0,
+   "octaveErrorRate": null,
+   "medianAbsCents": null
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 0,
+   "voicedRecall": 0,
+   "falseTargetRate": null,
+   "rawPitchAccuracy": 0,
+   "chromaAccuracy": 0,
+   "octaveErrorRate": null,
+   "medianAbsCents": null
+  },
+  "extractMs": 112.33560000000034
+ },
+ {
+  "input": "high-voice",
+  "model": "vocals_mel_band_roformer",
+  "device": "cuda",
+  "sdrMedian": 30.386805828532868,
+  "pitch": {
+   "referenceFrames": 447,
+   "estimateFrames": 472,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.05296610169491525,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2544169746076129
+  },
+  "harmonyPitch": {
+   "referenceFrames": 178,
+   "estimateFrames": 170,
+   "voicedRecall": 0.9550561797752809,
+   "falseTargetRate": 0,
+   "rawPitchAccuracy": 0.07865168539325842,
+   "chromaAccuracy": 0.949438202247191,
+   "octaveErrorRate": 0.9117647058823529,
+   "medianAbsCents": 31.39631899006107
+  },
+  "extractMs": 124.53669999999875
+ },
+ {
+  "input": "low-voice",
+  "model": "Kim_Vocal_2",
+  "device": "cpu",
+  "sdrMedian": 17.866212881183937,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 658,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04711246200607903,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.30646064087825464
+  },
+  "extractMs": 155.57890000000043
+ },
+ {
+  "input": "low-voice",
+  "model": "Kim_Vocal_2",
+  "device": "cuda",
+  "sdrMedian": 17.869332613414713,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 658,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04711246200607903,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.30631831640476076
+  },
+  "extractMs": 112.20059999999648
+ },
+ {
+  "input": "low-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "cpu",
+  "sdrMedian": 23.6616188537281,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 658,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04711246200607903,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.30659730050391076
+  },
+  "extractMs": 120.10180000000037
+ },
+ {
+  "input": "low-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "dml",
+  "sdrMedian": 23.661621645829868,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 658,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04711246200607903,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.30659720145600133
+  },
+  "extractMs": 107.28280000000086
+ },
+ {
+  "input": "low-voice",
+  "model": "Kim_Vocal_2-js",
+  "device": "webgpu",
+  "sdrMedian": 23.66161909211325,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 658,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04711246200607903,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.3065966616318851
+  },
+  "extractMs": 139.46280000000115
+ },
+ {
+  "input": "low-voice",
+  "model": "UVR-MDX-NET-Voc_FT",
+  "device": "cpu",
+  "sdrMedian": 17.254579256101394,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 657,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.045662100456621,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2931678511557229
+  },
+  "extractMs": 111.71189999999842
+ },
+ {
+  "input": "low-voice",
+  "model": "UVR-MDX-NET-Voc_FT",
+  "device": "cuda",
+  "sdrMedian": 17.255438247927124,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 657,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.045662100456621,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.29361739364121514
+  },
+  "extractMs": 130.1867999999995
+ },
+ {
+  "input": "low-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "cpu",
+  "sdrMedian": 23.37302140919811,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 657,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.045662100456621,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.29320653389732043
+  },
+  "extractMs": 112.45090000000346
+ },
+ {
+  "input": "low-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "dml",
+  "sdrMedian": 23.37302228325943,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 657,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.045662100456621,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.29320377287421934
+  },
+  "extractMs": 129.59690000000046
+ },
+ {
+  "input": "low-voice",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "webgpu",
+  "sdrMedian": 23.373020913691857,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 657,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.045662100456621,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2932085457392006
+  },
+  "extractMs": 134.5154999999977
+ },
+ {
+  "input": "low-voice",
+  "model": "htdemucs",
+  "device": "cpu",
+  "sdrMedian": 9.919158124469714,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 613,
+   "voicedRecall": 0.9362041467304625,
+   "falseTargetRate": 0.04241435562805873,
+   "rawPitchAccuracy": 0.9362041467304625,
+   "chromaAccuracy": 0.9362041467304625,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.36906531314654273
+  },
+  "extractMs": 120.14329999999973
+ },
+ {
+  "input": "low-voice",
+  "model": "htdemucs",
+  "device": "cuda",
+  "sdrMedian": 9.641919841955806,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 611,
+   "voicedRecall": 0.9330143540669856,
+   "falseTargetRate": 0.0425531914893617,
+   "rawPitchAccuracy": 0.9250398724082934,
+   "chromaAccuracy": 0.9330143540669856,
+   "octaveErrorRate": 0.008547008547008548,
+   "medianAbsCents": 0.3731547046578048
+  },
+  "extractMs": 122.303100000001
+ },
+ {
+  "input": "low-voice",
+  "model": "htdemucs_ft",
+  "device": "cpu",
+  "sdrMedian": 18.28956915147211,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 655,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.042748091603053436,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.35695868693301896
+  },
+  "extractMs": 128.71410000000105
+ },
+ {
+  "input": "low-voice",
+  "model": "htdemucs_ft",
+  "device": "cuda",
+  "sdrMedian": 17.147315178774896,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 654,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.04128440366972477,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.3731174855418782
+  },
+  "extractMs": 113.96199999999953
+ },
+ {
+  "input": "low-voice",
+  "model": "model_bs_roformer_ep_317_sdr_12.9755",
+  "device": "cpu",
+  "sdrMedian": -1.4204997964660365e-7,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 0,
+   "voicedRecall": 0,
+   "falseTargetRate": null,
+   "rawPitchAccuracy": 0,
+   "chromaAccuracy": 0,
+   "octaveErrorRate": null,
+   "medianAbsCents": null
+  },
+  "extractMs": 111.6942999999992
+ },
+ {
+  "input": "low-voice",
+  "model": "model_bs_roformer_ep_317_sdr_12.9755",
+  "device": "cuda",
+  "sdrMedian": -1.4204997964660365e-7,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 0,
+   "voicedRecall": 0,
+   "falseTargetRate": null,
+   "rawPitchAccuracy": 0,
+   "chromaAccuracy": 0,
+   "octaveErrorRate": null,
+   "medianAbsCents": null
+  },
+  "extractMs": 161.45590000000084
+ },
+ {
+  "input": "low-voice",
+  "model": "vocals_mel_band_roformer",
+  "device": "cpu",
+  "sdrMedian": 29.709455454207962,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 653,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.039816232771822356,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.25575445453700546
+  },
+  "extractMs": 111.73739999999816
+ },
+ {
+  "input": "low-voice",
+  "model": "vocals_mel_band_roformer",
+  "device": "cuda",
+  "sdrMedian": 29.679494548319752,
+  "pitch": {
+   "referenceFrames": 627,
+   "estimateFrames": 653,
+   "voicedRecall": 1,
+   "falseTargetRate": 0.039816232771822356,
+   "rawPitchAccuracy": 1,
+   "chromaAccuracy": 1,
+   "octaveErrorRate": 0,
+   "medianAbsCents": 0.2557205507669048
+  },
+  "extractMs": 105.93449999999939
+ },
+ {
+  "input": "musdb",
+  "model": "Kim_Vocal_2",
+  "device": "cpu",
+  "sdrMedian": 10.503486239507868,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4141,
+   "voicedRecall": 0.9198717948717948,
+   "falseTargetRate": 0.09900990099009901,
+   "rawPitchAccuracy": 0.8537968441814595,
+   "chromaAccuracy": 0.8752465483234714,
+   "octaveErrorRate": 0.023318145269364782,
+   "medianAbsCents": 1.5238415046027507
+  },
+  "extractMs": 1075.9210999999996
+ },
+ {
+  "input": "musdb",
+  "model": "Kim_Vocal_2",
+  "device": "cuda",
+  "sdrMedian": 10.504276774309073,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4144,
+   "voicedRecall": 0.9198717948717948,
+   "falseTargetRate": 0.09966216216216216,
+   "rawPitchAccuracy": 0.8537968441814595,
+   "chromaAccuracy": 0.8752465483234714,
+   "octaveErrorRate": 0.023318145269364782,
+   "medianAbsCents": 1.5227300995898787
+  },
+  "extractMs": 1132.2898000000023
+ },
+ {
+  "input": "musdb",
+  "model": "Kim_Vocal_2-js",
+  "device": "cpu",
+  "sdrMedian": 10.560610290369777,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4141,
+   "voicedRecall": 0.9198717948717948,
+   "falseTargetRate": 0.09900990099009901,
+   "rawPitchAccuracy": 0.8537968441814595,
+   "chromaAccuracy": 0.8752465483234714,
+   "octaveErrorRate": 0.023318145269364782,
+   "medianAbsCents": 1.5240382487749762
+  },
+  "extractMs": 1225.1814000000013
+ },
+ {
+  "input": "musdb",
+  "model": "Kim_Vocal_2-js",
+  "device": "dml",
+  "sdrMedian": 10.560610506132866,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4141,
+   "voicedRecall": 0.9198717948717948,
+   "falseTargetRate": 0.09900990099009901,
+   "rawPitchAccuracy": 0.8537968441814595,
+   "chromaAccuracy": 0.8752465483234714,
+   "octaveErrorRate": 0.023318145269364782,
+   "medianAbsCents": 1.5240376144447423
+  },
+  "extractMs": 1050.0218999999997
+ },
+ {
+  "input": "musdb",
+  "model": "Kim_Vocal_2-js",
+  "device": "webgpu",
+  "sdrMedian": 10.560610901211199,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4141,
+   "voicedRecall": 0.9198717948717948,
+   "falseTargetRate": 0.09900990099009901,
+   "rawPitchAccuracy": 0.8537968441814595,
+   "chromaAccuracy": 0.8752465483234714,
+   "octaveErrorRate": 0.023318145269364782,
+   "medianAbsCents": 1.52403927440946
+  },
+  "extractMs": 1198.0750000000044
+ },
+ {
+  "input": "musdb",
+  "model": "UVR-MDX-NET-Voc_FT",
+  "device": "cpu",
+  "sdrMedian": 10.51948013866102,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4171,
+   "voicedRecall": 0.9146942800788954,
+   "falseTargetRate": 0.11052505394389835,
+   "rawPitchAccuracy": 0.8579881656804734,
+   "chromaAccuracy": 0.8782051282051282,
+   "octaveErrorRate": 0.022102425876010783,
+   "medianAbsCents": 1.5126151115327935
+  },
+  "extractMs": 1357.0495999999985
+ },
+ {
+  "input": "musdb",
+  "model": "UVR-MDX-NET-Voc_FT",
+  "device": "cuda",
+  "sdrMedian": 10.52008512761879,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4171,
+   "voicedRecall": 0.9146942800788954,
+   "falseTargetRate": 0.11052505394389835,
+   "rawPitchAccuracy": 0.8579881656804734,
+   "chromaAccuracy": 0.8782051282051282,
+   "octaveErrorRate": 0.022102425876010783,
+   "medianAbsCents": 1.5127003984138128
+  },
+  "extractMs": 1256.5290999999997
+ },
+ {
+  "input": "musdb",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "cpu",
+  "sdrMedian": 10.594471476454743,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4171,
+   "voicedRecall": 0.9146942800788954,
+   "falseTargetRate": 0.11052505394389835,
+   "rawPitchAccuracy": 0.8579881656804734,
+   "chromaAccuracy": 0.8782051282051282,
+   "octaveErrorRate": 0.022102425876010783,
+   "medianAbsCents": 1.5108274120809266
+  },
+  "extractMs": 1102.5761999999959
+ },
+ {
+  "input": "musdb",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "dml",
+  "sdrMedian": 10.594471466538682,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4171,
+   "voicedRecall": 0.9146942800788954,
+   "falseTargetRate": 0.11052505394389835,
+   "rawPitchAccuracy": 0.8579881656804734,
+   "chromaAccuracy": 0.8782051282051282,
+   "octaveErrorRate": 0.022102425876010783,
+   "medianAbsCents": 1.5108260790258372
+  },
+  "extractMs": 1137.6653000000006
+ },
+ {
+  "input": "musdb",
+  "model": "UVR-MDX-NET-Voc_FT-js",
+  "device": "webgpu",
+  "sdrMedian": 10.594471005440663,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4171,
+   "voicedRecall": 0.9146942800788954,
+   "falseTargetRate": 0.11052505394389835,
+   "rawPitchAccuracy": 0.8579881656804734,
+   "chromaAccuracy": 0.8782051282051282,
+   "octaveErrorRate": 0.022102425876010783,
+   "medianAbsCents": 1.5108230538435208
+  },
+  "extractMs": 1059.2644
+ },
+ {
+  "input": "musdb",
+  "model": "htdemucs",
+  "device": "cuda",
+  "sdrMedian": 8.963458418426773,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4009,
+   "voicedRecall": 0.8653846153846154,
+   "falseTargetRate": 0.12446994262908456,
+   "rawPitchAccuracy": 0.7970907297830375,
+   "chromaAccuracy": 0.8165680473372781,
+   "octaveErrorRate": 0.022507122507122508,
+   "medianAbsCents": 2.0980788265118067
+  },
+  "extractMs": 1215.2309999999998
+ },
+ {
+  "input": "musdb",
+  "model": "htdemucs_ft",
+  "device": "cuda",
+  "sdrMedian": 9.015130779853306,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4031,
+   "voicedRecall": 0.8732741617357002,
+   "falseTargetRate": 0.12130984867278591,
+   "rawPitchAccuracy": 0.8076923076923077,
+   "chromaAccuracy": 0.8261834319526628,
+   "octaveErrorRate": 0.021174477696216828,
+   "medianAbsCents": 1.9995980748086672
+  },
+  "extractMs": 1155.5413000000044
+ },
+ {
+  "input": "musdb",
+  "model": "model_bs_roformer_ep_317_sdr_12.9755",
+  "device": "cuda",
+  "sdrMedian": 11.938543621999877,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4007,
+   "voicedRecall": 0.8989151873767258,
+   "falseTargetRate": 0.09009233840778637,
+   "rawPitchAccuracy": 0.8631656804733728,
+   "chromaAccuracy": 0.8732741617357002,
+   "octaveErrorRate": 0.011245200219418541,
+   "medianAbsCents": 1.2071781056631816
+  },
+  "extractMs": 1123.3172999999952
+ },
+ {
+  "input": "musdb",
+  "model": "vocals_mel_band_roformer",
+  "device": "cuda",
+  "sdrMedian": 11.102175492593009,
+  "pitch": {
+   "referenceFrames": 4056,
+   "estimateFrames": 4088,
+   "voicedRecall": 0.8929980276134122,
+   "falseTargetRate": 0.11399217221135029,
+   "rawPitchAccuracy": 0.8530571992110454,
+   "chromaAccuracy": 0.8631656804733728,
+   "octaveErrorRate": 0.01131971286581999,
+   "medianAbsCents": 1.2786553764214663
+  },
+  "extractMs": 1200.0536999999968
+ }
+]

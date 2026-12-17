@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run every separation candidate over the benchmark mixes. Appends one JSON line per run
 # to bench-data/out/separation.jsonl and writes vocal stems next to it.
-# GPU runs cover every mix; CPU runs cover the 390 s MUSDB mix only (timing does not
-# change quality).
+# GPU runs cover every mix. CPU runs time the 45 s low-voice mix only: separation time
+# scales linearly with length, and RoFormers take over 15 minutes for the MUSDB mix on CPU.
 set -u
 cd "$(dirname "$0")/../.."
 export FFMPEG_PATH="${FFMPEG_PATH:-$PWD/node_modules/ffmpeg-static/ffmpeg.exe}"
@@ -26,10 +26,18 @@ run() { # model device mix-name
   local stem="$OUT/$3--${1%.*}--$2.wav"
   [ -f "$stem" ] && { echo "skip $stem"; return; }
   echo "== $1 $2 $3"
-  "$PY" scripts/bench/separate.py "$1" "$2" "${MIXES[$3]}" "$stem" 2>>"$OUT/separation.log" \
-    | sed "s/^{/{\"input\": \"$3\", /" | tee -a "$OUT/separation.jsonl"
+  # Every run is capped at BENCH_TIMEOUT seconds (default 10 minutes); a capped run
+  # logs a "timedOut" line instead of results.
+  if ! timeout "${BENCH_TIMEOUT:-600}" "$PY" scripts/bench/separate.py "$1" "$2" "${MIXES[$3]}" "$stem" \
+      2>>"$OUT/separation.log" > "$OUT/run.json"; then
+    rm -f "$stem"
+    echo "{\"input\": \"$3\", \"model\": \"$1\", \"device\": \"$2\", \"timedOut\": ${BENCH_TIMEOUT:-600}}" \
+      | tee -a "$OUT/separation.jsonl"
+    return
+  fi
+  < "$OUT/run.json" sed "s/^{/{\"input\": \"$3\", /" | tee -a "$OUT/separation.jsonl"
 }
 for model in "${MODELS[@]}"; do
   for mix in musdb low-voice high-voice; do run "$model" cuda "$mix"; done
 done
-for model in "${MODELS[@]}"; do run "$model" cpu musdb; done
+for model in "${MODELS[@]}"; do run "$model" cpu low-voice; done
