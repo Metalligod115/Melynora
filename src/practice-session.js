@@ -29,6 +29,8 @@ export function mountPracticeSession(root, dialogs) {
   let rate = 1;
   let position = 0;
   let snippetLength = 5;
+  let targetSnippetLength = 5;
+  let zoomFrame = 0;
   let scoredRun = false;
   let samples = [];
   let captureFloor = 0;
@@ -57,8 +59,7 @@ export function mountPracticeSession(root, dialogs) {
     onTick(time) {
       if (signal.aborted) return;
       position = time;
-      if (!transport.isPlaying() || performance.now() - lastPaint >= 45) paint();
-      else updateLyrics(time);
+      paint();
     },
     onRepetition() {
       if (mode !== 'practice' || !loop) return;
@@ -810,12 +811,26 @@ export function mountPracticeSession(root, dialogs) {
   listen(canvas, 'pointerup', (event) => finishDragSelection(event, true));
   listen(canvas, 'pointercancel', (event) => finishDragSelection(event, false));
   listen($('show-note-labels'), 'change', paint);
+  function animateZoom() {
+    zoomFrame = 0;
+    const diff = targetSnippetLength - snippetLength;
+    if (Math.abs(diff) < 0.01) {
+      snippetLength = targetSnippetLength;
+      paint();
+      return;
+    }
+    snippetLength += diff * 0.22;
+    paint();
+    zoomFrame = requestAnimationFrame(animateZoom);
+  }
+
   listen(canvas, 'wheel', (event) => {
     if (!song || !event.deltaY) return;
     event.preventDefault();
-    const maximum = Math.max(2.5, Math.ceil(transport.duration / 2.5) * 2.5);
-    snippetLength = Math.max(2.5, Math.min(maximum, snippetLength + Math.sign(event.deltaY) * 2.5));
-    paint();
+    const maximum = Math.max(2.5, transport.duration || 2.5);
+    const step = Math.sign(event.deltaY) * Math.max(0.5, targetSnippetLength * 0.18);
+    targetSnippetLength = Math.max(2.5, Math.min(maximum, targetSnippetLength + step));
+    if (!zoomFrame) zoomFrame = requestAnimationFrame(animateZoom);
   }, { passive: false });
   listen($('position'), 'input', () => {
     const time = Number($('position').value);
@@ -877,6 +892,7 @@ export function mountPracticeSession(root, dialogs) {
     },
     dispose() {
       bindings.abort();
+      cancelAnimationFrame(zoomFrame);
       resizeObserver.disconnect();
       releaseSession();
       transport.clear();
