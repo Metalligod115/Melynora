@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,6 +11,11 @@ import { fileURLToPath } from 'node:url';
 // Only videos the user has the rights to use should be imported; YouTube's
 // terms restrict downloading, so this is for your own/permitted recordings.
 const MAX_IMPORT_SECONDS = 15 * 60; // matches the app's 15-minute audio limit
+
+// Search results whose title names isolated vocals sort ahead of other matches.
+function vocalRank(title) {
+  return typeof title === 'string' && /\bisolated\s+vocals?\b/i.test(title) ? 1 : 0;
+}
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024; // matches the app's 100 MB limit
 const AUDIO_MIME = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 
@@ -99,7 +104,15 @@ async function runYtDlp(args, timeoutMs = 5 * 60 * 1000) {
   let lastError = null;
   for (const command of candidates) {
     try {
-      const out = await runProcess(command, args, timeoutMs, 'YouTube import timed out.');
+      // Modern yt-dlp needs a JS runtime to discover some YouTube formats.
+      // Reuse the Node executable already running Melynora.
+      const out = await runProcess(command, ['--js-runtimes', `node:${process.execPath}`, ...args], timeoutMs, 'YouTube import timed out.')
+        .catch((error) => {
+          if (/no such option: --js-runtimes/i.test(error.message)) {
+            return runProcess(command, args, timeoutMs, 'YouTube import timed out.');
+          }
+          throw error;
+        });
       resolvedYtDlp = command;
       return out;
     } catch (error) {
@@ -309,48 +322,30 @@ export function parseLrcText(text) {
   });
 }
 
-const matchKey = (value) => String(value ?? '')
-  .toLowerCase()
-  .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '') // (Official Video), [Lyrics], (feat. ...)
-  .replace(/[^a-z0-9]/g, '');
+const LYRICS_HEADERS = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
 
-function cleanTrackMeta(info) {
-  const duration = Math.round(Number(info?.duration));
-  let title = String(info?.title || '').trim();
-  let artist = String(info?.artist || info?.uploader || '').replace(/\s*-\s*Topic$/, '').replace(/\s*VEVO$/i, '').trim();
-  const split = title.split(/\s+-\s+/);
-  if (split.length > 1 && !artist) {
-    artist = split[0].trim();
-    title = split.slice(1).join(' - ').trim();
-  }
-  title = title.replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyrics?|music video|hd|4k|remaster|explicit|visualizer)[^\)\]]*[\)\]]/gi, '').trim();
-  return { artist, title, duration };
+// Lyrics are only searched and downloaded on request: the user searches by
+// file name, then picks one result. Nothing is attached automatically.
+async function lyricsJson(url, fetchFn) {
+  const response = await fetchFn(url, { headers: LYRICS_HEADERS, signal: AbortSignal.timeout(10000) });
+  return response.ok ? response.json().catch(() => null) : null;
 }
 
-// Strict LRCLIB lookup: only accept synced lyrics when artist, title and
-// duration all agree with this exact recording. A different recording's
-// timestamps would scroll out of sync, which is worse than no lyrics.
-async function fetchLrclibLines(info) {
-  const { artist, title, duration } = cleanTrackMeta(info);
-  if (!artist || !title || !Number.isFinite(duration) || duration <= 0) return null;
-  const headers = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
-  const get = async (path) => {
-    const response = await fetch(`https://lrclib.net/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
-    return response.ok ? response.json().catch(() => null) : null;
-  };
-  const params = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(duration) });
-  const exact = await get(`get?${params}`);
-  if (exact?.syncedLyrics) return parseLrcText(exact.syncedLyrics);
-  const searchParams = new URLSearchParams({ track_name: title, artist_name: artist });
-  const hits = await get(`search?${searchParams}`);
-  if (!Array.isArray(hits)) return null;
-  const hit = hits.find((candidate) => candidate?.syncedLyrics
-    && Math.abs(Number(candidate.duration) - duration) <= 3
-    && matchKey(candidate.trackName) === matchKey(title)
-    && (matchKey(candidate.artistName) === matchKey(artist)
-      || matchKey(candidate.artistName).includes(matchKey(artist))
-      || matchKey(artist).includes(matchKey(candidate.artistName))));
-  return hit ? parseLrcText(hit.syncedLyrics) : null;
+async function searchLrclib(query, fetchFn) {
+  const hits = await lyricsJson(`https://lrclib.net/api/search?${new URLSearchParams({ q: query })}`, fetchFn);
+  if (!Array.isArray(hits)) return [];
+  return hits
+    .filter((hit) => Number.isInteger(hit?.id) && (hit.syncedLyrics || hit.plainLyrics))
+    .slice(0, 10)
+    .map((hit) => ({
+      source: 'lrclib',
+      ref: String(hit.id),
+      title: String(hit.trackName || hit.name || 'Untitled').slice(0, 200),
+      artist: String(hit.artistName || '').slice(0, 200),
+      synced: Boolean(hit.syncedLyrics),
+      duration: Number(hit.duration) > 0 ? Math.round(Number(hit.duration)) : null,
+    }))
+    .sort((a, b) => Number(b.synced) - Number(a.synced));
 }
 
 export function parseGeniusHtml(html) {
@@ -391,49 +386,57 @@ export function parseGeniusHtml(html) {
   return lines.length ? lines : null;
 }
 
-async function fetchGeniusLines(info) {
-  const { artist, title } = cleanTrackMeta(info);
-  if (!title) return null;
-  const query = artist ? `${artist} ${title}` : title;
+function isGeniusUrl(value) {
+  if (typeof value !== 'string' || value.length > 300) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'genius.com' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+async function searchGenius(query, fetchFn) {
   const token = process.env.GENIUS_ACCESS_TOKEN;
-  const headers = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
-  let results = null;
+  let hits = null;
   if (token) {
-    const res = await fetch(`https://api.genius.com/search?q=${encodeURIComponent(query)}`, {
-      headers: { ...headers, Authorization: `Bearer ${token}` },
+    const res = await fetchFn(`https://api.genius.com/search?q=${encodeURIComponent(query)}`, {
+      headers: { ...LYRICS_HEADERS, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(10000),
     });
     if (res.ok) {
       const data = await res.json().catch(() => null);
-      results = data?.response?.hits?.map((h) => h?.result).filter(Boolean) ?? null;
+      hits = data?.response?.hits?.map((h) => h?.result) ?? null;
     }
   } else {
-    const res = await fetch(`https://genius.com/api/search/multi?q=${encodeURIComponent(query)}`, {
-      headers,
+    const res = await fetchFn(`https://genius.com/api/search/multi?q=${encodeURIComponent(query)}`, {
+      headers: LYRICS_HEADERS,
       signal: AbortSignal.timeout(10000),
     });
     if (res.ok) {
       const data = await res.json().catch(() => null);
-      const section = data?.response?.sections?.find((s) => s?.type === 'song');
-      results = section?.hits?.map((h) => h?.result).filter(Boolean) ?? null;
+      hits = data?.response?.sections?.find((s) => s?.type === 'song')?.hits?.map((h) => h?.result) ?? null;
     }
   }
-  if (!Array.isArray(results) || !results.length) return null;
-  const titleKey = matchKey(title);
-  const artistKey = matchKey(artist);
-  const hit = results.find((item) => {
-    if (!item?.url || !/^https:\/\/genius\.com\//i.test(item.url)) return false;
-    const itemTitle = matchKey(item.title);
-    const titleOk = itemTitle === titleKey || itemTitle.includes(titleKey) || titleKey.includes(itemTitle);
-    if (!titleOk) return false;
-    if (!artistKey) return true;
-    const itemArtist = matchKey(item.primary_artist?.name);
-    return itemArtist === artistKey || itemArtist.includes(artistKey) || artistKey.includes(itemArtist);
-  });
-  if (!hit) return null;
-  const page = await fetch(hit.url, { headers, signal: AbortSignal.timeout(10000) });
+  return (hits ?? [])
+    .filter((item) => isGeniusUrl(item?.url))
+    .slice(0, 10)
+    .map((item) => ({
+      source: 'genius',
+      ref: item.url,
+      title: String(item.title || 'Untitled').slice(0, 200),
+      artist: String(item.primary_artist?.name || '').slice(0, 200),
+      synced: false,
+      duration: null,
+    }));
+}
+
+// Genius pages carry plain text only; the app times it against the audio later.
+async function fetchGeniusText(url, fetchFn) {
+  const page = await fetchFn(url, { headers: LYRICS_HEADERS, signal: AbortSignal.timeout(10000) });
   if (!page.ok) return null;
-  return parseGeniusHtml(await page.text());
+  const lines = parseGeniusHtml(await page.text());
+  return lines ? lines.map((line) => line.text).join('\n') : null;
 }
 
 // Local Whisper transcription / forced alignment (transcribe.py + faster-whisper).
@@ -483,9 +486,9 @@ async function readJsonBody(request, response) {
     }
   }
   try {
-    return JSON.parse(body);
+    return JSON.parse(body) ?? {};
   } catch {
-    sendJson(response, 400, { error: 'Send JSON like {"url": "https://www.youtube.com/watch?v=…"}' });
+    sendJson(response, 400, { error: 'Send a valid JSON request.' });
     return null;
   }
 }
@@ -500,9 +503,76 @@ function cookieArgs() {
   return browser ? ['--cookies-from-browser', browser] : [];
 }
 
-export async function handleYoutubeImport(request, response) {
+async function encodeMp3(source, destination) {
+  const ffmpeg = process.env.FFMPEG_PATH || (await import('ffmpeg-static').catch(() => null))?.default;
+  if (!ffmpeg || !existsSync(ffmpeg)) {
+    throw Object.assign(new Error('MP3 conversion requires FFmpeg. Run npm install or set FFMPEG_PATH to its executable.'), { statusCode: 503 });
+  }
+  const progress = await runProcess([ffmpeg], [
+    '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1',
+    '-protocol_whitelist', 'file', '-i', source, '-map', '0:a:0', '-map_metadata', '-1',
+    '-t', String(MAX_IMPORT_SECONDS + 1), '-c:a', 'libmp3lame', '-b:a', '192k', '-ac', '2', destination,
+  ], 120_000, 'MP3 conversion timed out.');
+  // Check the encoded duration too when YouTube lacks reliable metadata.
+  const micros = Number([...progress.matchAll(/out_time_us=(\d+)/g)].at(-1)?.[1]);
+  if (micros > (MAX_IMPORT_SECONDS + 0.1) * 1e6) {
+    throw Object.assign(new Error('Choose a video up to 15 minutes long.'), { statusCode: 400 });
+  }
+}
+
+export async function handleYoutubeSearch(request, response, extract = runYtDlp) {
   const payload = await readJsonBody(request, response);
   if (payload === null) return;
+  const query = typeof payload.query === 'string' ? payload.query.trim() : '';
+  if (!query || query.length > 200 || query.includes('\0')) {
+    return sendJson(response, 400, { error: 'Enter a song or artist name up to 200 characters long.' });
+  }
+  try {
+    // Plain search and an "isolated vocals" search run together. Vocal-stem
+    // matches are ranked first; plain matches fill in behind them.
+    const searchFor = async (term) => {
+      const output = await extract([
+        '--ignore-config', '--flat-playlist', '--dump-single-json', '--', `ytsearch15:${term}`,
+      ], 30_000);
+      return JSON.parse(output).entries ?? [];
+    };
+    const [plain, vocals] = await Promise.all([
+      searchFor(query),
+      searchFor(`${query} isolated vocals`).catch(() => []),
+    ]);
+    const candidates = [];
+    const seen = new Set();
+    for (const entry of [...vocals.map(entry => ({ entry, rank: vocalRank(entry?.title) })), ...plain.map(entry => ({ entry, rank: 0 }))]) {
+      const { id } = entry.entry ?? {};
+      if (!id || youtubeVideoId(id) !== id || !entry.entry.title || seen.has(id)) continue;
+      if (entry.entry.is_live || ['is_live', 'is_upcoming'].includes(entry.entry.live_status) || entry.entry.duration > MAX_IMPORT_SECONDS) continue;
+      seen.add(id);
+      candidates.push(entry);
+    }
+    // Array.prototype.sort is stable, so each rank keeps YouTube's own order.
+    const results = candidates
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, 10)
+      .map(({ entry }) => ({
+        id: entry.id, title: entry.title, channel: entry.channel || entry.uploader || '',
+        duration: entry.duration > 0 ? Math.round(entry.duration) : null,
+      }));
+    sendJson(response, 200, { results });
+  } catch (error) {
+    if (error.code === 'ENOENT') return sendJson(response, 503, { error: 'YouTube search requires yt-dlp on the server.' });
+    if (error.statusCode === 504) return sendJson(response, 504, { error: 'YouTube search timed out. Please try again.' });
+    sendJson(response, 502, { error: 'Could not search YouTube. Please try again.' });
+  }
+}
+
+export async function handleYoutubeImport(request, response, extract = runYtDlp) {
+  const payload = await readJsonBody(request, response);
+  if (payload === null) return;
+  const mp3 = payload?.format === 'mp3';
+  if (payload?.format !== undefined && !mp3) {
+    sendJson(response, 400, { error: 'Only MP3 downloads are supported.' });
+    return;
+  }
   const id = youtubeVideoId(payload?.url);
   if (!id) {
     sendJson(response, 400, { error: 'Paste a YouTube video URL, or an 11-character video ID.' });
@@ -524,13 +594,17 @@ export async function handleYoutubeImport(request, response) {
     let lastError = null;
     for (const extraArgs of attempts) {
       try {
-        info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...extraArgs, '--dump-single-json', url]));
+        info = JSON.parse(await extract(['--no-playlist', '--no-warnings', ...extraArgs, '--dump-single-json', url]));
+        if (mp3 && info.is_live) {
+          sendJson(response, 400, { error: 'Choose a recorded video instead of a live stream.' });
+          return;
+        }
         if (Number.isFinite(info.duration) && info.duration > MAX_IMPORT_SECONDS) {
           const minutes = Math.round(info.duration / 60);
           sendJson(response, 400, { error: `That video is about ${minutes} minutes long. Melynora can load audio up to 15 minutes; trim it first or upload a shorter file.` });
           return;
         }
-        await runYtDlp([
+        await extract([
           '--no-playlist', '--no-warnings', '--max-filesize', '100M', ...extraArgs,
           // Audio-only first; fall back to a muxed file (its audio track is what
           // the app plays/decodes) for videos where YouTube only offers those.
@@ -549,13 +623,25 @@ export async function handleYoutubeImport(request, response) {
     if (!downloaded) throw lastError ?? Object.assign(new Error('yt-dlp produced no audio file.'), { statusCode: 502 });
     const files = (await readdir(dir)).filter((name) => /^audio\.[A-Za-z0-9]+$/.test(name));
     if (!files.length) throw Object.assign(new Error('yt-dlp produced no audio file.'), { statusCode: 502 });
-    const bytes = await readFile(join(dir, files[0]));
-    if (bytes.length > MAX_IMPORT_BYTES) {
+    const source = join(dir, files[0]);
+    if ((await stat(source)).size > MAX_IMPORT_BYTES) {
       sendJson(response, 413, { error: 'That audio is over the 100 MB limit. Choose a shorter or lower-quality video.' });
       return;
     }
-    const extension = files[0].split('.').at(-1).toLowerCase();
+    const output = mp3 ? join(dir, 'download.mp3') : source;
+    if (mp3) {
+      try {
+        await encodeMp3(source, output);
+      } catch (error) {
+        if ([400, 503, 504].includes(error.statusCode)) sendJson(response, error.statusCode, { error: error.message });
+        else sendJson(response, 502, { error: 'Could not convert this audio to MP3. Try another video.' });
+        return;
+      }
+    }
+    const bytes = await readFile(output);
+    const extension = mp3 ? 'mp3' : files[0].split('.').at(-1).toLowerCase();
     response.writeHead(200, {
+      ...(mp3 && { 'Content-Disposition': 'attachment; filename="audio.mp3"' }),
       'Content-Type': AUDIO_MIME[extension] ?? 'application/octet-stream',
       'Content-Length': bytes.length,
       'X-Video-Title': encodeURIComponent(String(info.title || 'YouTube audio').slice(0, 200)),
@@ -572,6 +658,10 @@ export async function handleYoutubeImport(request, response) {
     } else {
       const detail = ytDlpErrorDetail(error);
       console.error(`[youtube-import] ${id}: ${detail}`);
+      if (/DRM protected/i.test(detail)) {
+        sendJson(response, 422, { error: 'YouTube marks this video as DRM protected, so its audio cannot be imported. Try a different video, or upload an audio file you have.' });
+        return;
+      }
       sendJson(response, 502, { error: `Could not download audio for that video: ${detail}` });
     }
   } finally {
@@ -579,125 +669,51 @@ export async function handleYoutubeImport(request, response) {
   }
 }
 
-// POST {"url": "..."} -> { lines: [{start, end, text, words?}] } from the video's
-// English subtitles (manual subs preferred, auto-generated as fallback), strict
-// LRCLIB match, or local Whisper transcription. Line-only subtitles/LRCLIB are
-// aligned against the audio with Whisper when available so words stay synced.
-export async function handleYoutubeLyrics(request, response) {
+// POST {"query": "..."} -> { results: [{source, ref, title, artist, synced, duration}] }
+// Searches LRCLIB and Genius. Results are only listed; their text is fetched
+// by handleLyricsFetch when the user picks one.
+export async function handleLyricsSearch(request, response, fetchFn = fetch) {
   const payload = await readJsonBody(request, response);
   if (payload === null) return;
-  const id = youtubeVideoId(payload?.url);
-  if (!id) {
-    sendJson(response, 400, { error: 'Paste a YouTube video URL, or an 11-character video ID.' });
-    return;
+  const query = typeof payload.query === 'string' ? payload.query.trim() : '';
+  if (!query || query.length > 200 || query.includes('\0')) {
+    return sendJson(response, 400, { error: 'Enter a song or artist name up to 200 characters long.' });
   }
-  const url = `https://www.youtube.com/watch?v=${id}`;
-  const dir = await mkdtemp(join(tmpdir(), 'melynora-subs-'));
+  const [lrclib, genius] = await Promise.allSettled([searchLrclib(query, fetchFn), searchGenius(query, fetchFn)]);
+  if (lrclib.status === 'rejected' && genius.status === 'rejected') {
+    return sendJson(response, 502, { error: 'Lyrics search is unavailable right now. Try again in a moment.' });
+  }
+  sendJson(response, 200, { results: [...(lrclib.value ?? []), ...(genius.value ?? [])] });
+}
+
+// POST {"source": "lrclib" | "genius", "ref": "..."} -> { text, synced }
+export async function handleLyricsFetch(request, response, fetchFn = fetch) {
+  const payload = await readJsonBody(request, response);
+  if (payload === null) return;
+  const { source, ref } = payload;
+  const lrclibId = source === 'lrclib' && typeof ref === 'string' && /^\d{1,12}$/.test(ref);
+  const genius = source === 'genius' && isGeniusUrl(ref);
+  if (!lrclibId && !genius) {
+    return sendJson(response, 400, { error: 'Choose one of the lyrics results.' });
+  }
   try {
-    let lastError = null;
-    let candidateLines = null;
-    let videoDuration = 0;
-    for (const flag of ['--write-subs', '--write-auto-subs']) {
-      try {
-        await runYtDlp([
-          '--no-playlist', '--no-warnings', '--skip-download', ...cookieArgs(),
-          '--sub-langs', 'en.*', '--sub-format', 'vtt/best',
-          flag, '-o', join(dir, 'subs.%(ext)s'), url,
-        ], 2 * 60 * 1000);
-      } catch (error) {
-        if (error.code === 'ENOENT' || error.statusCode !== 502) throw error;
-        lastError = error;
-        continue;
+    let text = null;
+    let synced = false;
+    if (lrclibId) {
+      const record = await lyricsJson(`https://lrclib.net/api/get/${ref}`, fetchFn);
+      if (record?.syncedLyrics) {
+        text = record.syncedLyrics;
+        synced = true;
+      } else {
+        text = record?.plainLyrics ?? null;
       }
-      const files = (await readdir(dir)).filter((name) => /^subs\..*\.vtt$/.test(name));
-      if (!files.length) continue;
-      const lines = parseVttText(await readFile(join(dir, files[0]), 'utf8'));
-      if (lines.length) {
-        if (lines.some((line) => line.words?.length)) {
-          sendJson(response, 200, { lines });
-          return;
-        }
-        candidateLines = lines;
-        break;
-      }
-    }
-    try {
-      if (!candidateLines) {
-        const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...cookieArgs(), '--dump-single-json', url]));
-        videoDuration = Number(info?.duration) || 0;
-        const fromDatabase = await fetchLrclibLines(info).catch(() => null);
-        if (fromDatabase?.length) {
-          if (fromDatabase.some((line) => line.words?.length)) {
-            sendJson(response, 200, { lines: fromDatabase });
-            return;
-          }
-          candidateLines = fromDatabase;
-        } else {
-          const fromGenius = await fetchGeniusLines(info).catch(() => null);
-          if (fromGenius?.length) candidateLines = fromGenius;
-        }
-      }
-      await runYtDlp([
-        '--no-playlist', '--no-warnings', '--max-filesize', '100M', ...cookieArgs(),
-        '-f', 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best[ext=mp4]/best',
-        '-o', join(dir, 'audio.%(ext)s'), url,
-      ]);
-      const audioFiles = (await readdir(dir)).filter((name) => /^audio\.[A-Za-z0-9]+$/.test(name));
-      if (audioFiles.length) {
-        const audioPath = join(dir, audioFiles[0]);
-        const synced = await transcribeAudioLines(audioPath, { alignLines: candidateLines, dir });
-        if (synced?.length) {
-          sendJson(response, 200, { lines: synced });
-          return;
-        }
-      }
-    } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'EINVAL') {
-        if (candidateLines) {
-          sendJson(response, 200, { lines: candidateLines });
-          return;
-        }
-        throw error;
-      }
-      if (!lastError) lastError = error;
-    }
-    if (candidateLines?.length) {
-      if (candidateLines.every((line) => Number.isFinite(line.start))) {
-        sendJson(response, 200, { lines: candidateLines });
-        return;
-      }
-      if (videoDuration > 0) {
-        const span = videoDuration / candidateLines.length;
-        sendJson(response, 200, {
-          lines: candidateLines.map((line, index) => ({
-            start: index * span,
-            end: (index + 1) * span,
-            text: line.text,
-          })),
-        });
-        return;
-      }
-    }
-    if (lastError && !response.writableEnded) {
-      const detail = ytDlpErrorDetail(lastError);
-      console.error(`[youtube-lyrics] ${id}: ${detail}`);
-      sendJson(response, 502, { error: `Could not fetch lyrics for that video: ${detail}` });
-      return;
-    }
-    sendJson(response, 404, { error: 'No English subtitles or synced lyrics found for that video, and transcription is unavailable (install faster-whisper: pip install faster-whisper).' });
-  } catch (error) {
-    if (response.writableEnded) return;
-    if (error.code === 'ENOENT') {
-      sendJson(response, 503, { error: 'YouTube import is not available on this server: yt-dlp was not found.' });
-    } else if (error.statusCode === 504) {
-      sendJson(response, 504, { error: error.message });
     } else {
-      const detail = ytDlpErrorDetail(error);
-      console.error(`[youtube-lyrics] ${id}: ${detail}`);
-      sendJson(response, 502, { error: `Could not fetch subtitles for that video: ${detail}` });
+      text = await fetchGeniusText(ref, fetchFn);
     }
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!text?.trim()) return sendJson(response, 404, { error: 'Those lyrics are no longer available.' });
+    sendJson(response, 200, { text, synced });
+  } catch {
+    sendJson(response, 502, { error: 'Could not load those lyrics. Try another result.' });
   }
 }
 

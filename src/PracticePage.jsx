@@ -1,4 +1,6 @@
-export default function PracticePage() {
+import YoutubeImport from './YoutubeImport.jsx';
+
+export default function PracticePage({ onImport }) {
   return (
     <>
       <header className="site-header">
@@ -20,16 +22,9 @@ export default function PracticePage() {
               <button className="button secondary" id="open-upload" type="button">
                 <span aria-hidden="true">↑</span> Upload audio
               </button>
-              <form className="youtube-import" id="youtube-form">
-                <label className="sr-only" htmlFor="youtube-url">YouTube URL</label>
-                <input id="youtube-url" type="url" inputMode="url" autoComplete="off" spellCheck="false" placeholder="Paste a YouTube URL" required />
-                <button className="button secondary" id="youtube-import" type="submit">
-                  <span aria-hidden="true">↓</span> Import YouTube audio
-                </button>
-              </form>
+              <YoutubeImport onImport={onImport} />
             </div>
-            <p className="youtube-status" id="youtube-status" role="status" />
-            <p className="youtube-hint">Import extracts the video's audio on this server (needs yt-dlp). Only import videos you own or have permission to use; audio up to 15 minutes.</p>
+            <p className="youtube-hint">Use videos you own or have permission to download. Up to 15 minutes and 100 MB.</p>
           </div>
         </div>
 
@@ -62,13 +57,22 @@ export default function PracticePage() {
             <label className="sr-only" htmlFor="position">Playback position</label>
             <input type="range" id="position" min="0" max="1" step="0.01" defaultValue="0" disabled />
             <div className="timeline-footer">
-              <span id="time" className="numbers">0:00 / 0:00</span>
+              <div className="timeline-actions">
+                <span id="time" className="numbers">0:00 / 0:00</span>
+                <button type="button" className="button secondary" id="reset-timeline" title="Pause and return to 0:00" disabled>Reset</button>
+                <button className="button primary" type="button" id="play" disabled>▶ Play</button>
+                <label className="master-volume timeline-volume" htmlFor="master-volume">
+                  <span>Volume <output id="master-value" htmlFor="master-volume">100%</output></span>
+                  <input id="master-volume" type="range" min="0" max="100" defaultValue="100" aria-label="Overall volume" />
+                </label>
+              </div>
               <div className="feedback" aria-label="Current pitch feedback">
                 <span>Target <b id="target">–</b></span>
                 <span>Voice <b id="voice">–</b></span>
                 <strong id="guidance">Ready to listen</strong>
               </div>
               <div className="timeline-actions">
+                <button type="button" className="button quiet" id="find-lyrics" hidden>Find lyrics</button>
                 <button type="button" className="button quiet" id="sync-lyrics" hidden>Sync words</button>
                 <button type="button" className="button quiet" id="flag" disabled>Flag target</button>
               </div>
@@ -123,7 +127,6 @@ export default function PracticePage() {
             </div>
             <p id="playback-status" className="status" role="status" hidden />
             <div className="transport">
-              <button className="button primary" type="button" id="play" disabled>▶ Play</button>
               <button className="button secondary" type="button" id="finish" hidden>Finish</button>
             </div>
           </section>

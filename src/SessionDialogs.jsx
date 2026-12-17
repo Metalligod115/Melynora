@@ -1,25 +1,40 @@
 import { useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { deleteSongEntry, readHistory } from './history.js';
+import { MAX_AUDIO_BYTES } from './preparation.js';
 
 const uploadHints = {
   mix: 'Use a full mix for listening and loop practice. Pitch feedback needs an isolated lead vocal.',
   lead: 'Use a recording with one clear lead. The app plays this file while you sing or practice.',
   split: 'Choose accompaniment first and an isolated lead exported from the same start and end points.',
+  psarc: 'Import isolated vocals and synced lyrics from a Rocksmith 2014 song archive.',
 };
 
 export default function SessionDialogs({ onUpload, actionsRef }) {
   const uploadDialog = useRef(null);
   const uploadForm = useRef(null);
+  const archiveImport = useRef(null);
   const historyDialog = useRef(null);
   const [sourceType, setSourceType] = useState('mix');
   const [activeField, setActiveField] = useState(null);
   const [uploadError, setUploadError] = useState('');
+  const [importing, setImporting] = useState(false);
   const [history, setHistory] = useState([]);
   const [deleteErrors, setDeleteErrors] = useState(() => new Set());
+  const lyricsDialog = useRef(null);
+  const lyricsPick = useRef(null);
+  const lyricsRequest = useRef(null);
+  const [lyricsQuery, setLyricsQuery] = useState('');
+  const [lyricResults, setLyricResults] = useState([]);
+  const [lyricStatus, setLyricStatus] = useState('');
+  const [lyricBusy, setLyricBusy] = useState(false);
   const split = sourceType === 'split';
+  const psarc = sourceType === 'psarc';
 
   function resetUpload() {
+    archiveImport.current?.abort();
+    archiveImport.current = null;
+    setImporting(false);
     if (!uploadForm.current) return;
     uploadForm.current.reset();
     updateSourceType('mix');
@@ -44,6 +59,13 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
       flushSync(refreshHistory);
       historyDialog.current.showModal();
     },
+    openLyrics({ query, onPick }) {
+      lyricsPick.current = onPick;
+      setLyricsQuery(query);
+      setLyricResults([]);
+      setLyricStatus('');
+      lyricsDialog.current.showModal();
+    },
     resetUpload,
   }));
 
@@ -51,7 +73,7 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     const field = event.target.closest('[data-file-drop]');
-    event.dataTransfer.dropEffect = field ? 'copy' : 'none';
+    event.dataTransfer.dropEffect = field && !importing ? 'copy' : 'none';
     setActiveField(field?.dataset.fileDrop ?? null);
   }
 
@@ -67,19 +89,19 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
     event.preventDefault();
     setActiveField(null);
     const input = event.target.closest('[data-file-drop]')?.querySelector('input');
-    if (!input) return;
+    if (!input || importing) return;
 
     const { files } = event.dataTransfer;
     if (files.length !== 1) {
-      setUploadError('Drop one audio file per field.');
+      setUploadError('Drop one file per field.');
       return;
     }
     const file = files[0];
     const fileName = file.name.toLowerCase();
-    const accepted = file.type.startsWith('audio/')
+    const accepted = (!psarc && file.type.startsWith('audio/'))
       || input.accept.split(',').some((type) => type.startsWith('.') && fileName.endsWith(type));
     if (!accepted) {
-      setUploadError('Choose an audio file such as WAV, MP3, M4A, FLAC, or OGG.');
+      setUploadError(psarc ? 'Choose a .psarc file.' : 'Choose an audio file such as WAV, MP3, M4A, FLAC, or OGG.');
       return;
     }
     input.files = files;
@@ -88,13 +110,118 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
 
   async function submitUpload(event) {
     event.preventDefault();
+    if (archiveImport.current) return;
     const { elements } = event.currentTarget;
     const file = elements.namedItem('song-file').files[0];
+    if (psarc) {
+      if (!/\.psarc$/i.test(file.name) || file.size > MAX_AUDIO_BYTES) {
+        setUploadError('Choose a .psarc file up to 100 MB.');
+        return;
+      }
+      const controller = new AbortController();
+      archiveImport.current = controller;
+      setImporting(true);
+      setUploadError('');
+      let selection;
+      try {
+        const response = await fetch('/api/psarc', { method: 'POST', body: file, signal: controller.signal });
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new Error(result?.error ?? 'The server could not import the PSARC.');
+        }
+        const form = await response.formData();
+        const vocals = form.get('audio');
+        const lyrics = JSON.parse(form.get('lyrics'));
+        if (!(vocals instanceof File) || !vocals.size || !Array.isArray(lyrics) || !lyrics.length) {
+          throw new Error('The server returned incomplete vocals or lyrics.');
+        }
+        const title = file.name.replace(/(?:_[pm])?\.psarc$/i, '');
+        selection = { title, file: vocals, leadFile: null, solo: true, lyrics };
+      } catch (error) {
+        if (!controller.signal.aborted) setUploadError(error.message);
+      } finally {
+        if (archiveImport.current === controller) {
+          archiveImport.current = null;
+          setImporting(false);
+        }
+      }
+      if (selection && !controller.signal.aborted && uploadDialog.current.open) {
+        uploadDialog.current.close();
+        void onUpload(selection);
+      }
+      return;
+    }
     const leadFile = split ? elements.namedItem('lead-file').files[0] : null;
     const lyricsFile = elements.namedItem('lyrics-file')?.files?.[0] ?? null;
     const lyrics = lyricsFile ? await lyricsFile.text().catch(() => null) : null;
     uploadDialog.current.close();
     void onUpload({ title: file.name, file, leadFile, solo: sourceType === 'lead', lyrics });
+  }
+
+  function closeLyrics() {
+    lyricsRequest.current?.abort();
+    lyricsRequest.current = null;
+    lyricsPick.current = null;
+    setLyricBusy(false);
+    setLyricResults([]);
+    setLyricStatus('');
+  }
+
+  // One lyrics request at a time; a new request cancels the previous one.
+  async function requestLyrics(path, body) {
+    lyricsRequest.current?.abort();
+    const controller = new AbortController();
+    lyricsRequest.current = controller;
+    setLyricBusy(true);
+    try {
+      const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || `Lyrics request failed (${response.status}).`);
+      return data;
+    } finally {
+      if (lyricsRequest.current === controller) {
+        lyricsRequest.current = null;
+        setLyricBusy(false);
+      }
+    }
+  }
+
+  function lyricsErrorMessage(error) {
+    return error instanceof TypeError ? 'Could not reach the server. Please try again.' : error.message;
+  }
+
+  async function searchLyrics(event) {
+    event.preventDefault();
+    const query = lyricsQuery.trim();
+    if (!query || lyricBusy) return;
+    setLyricResults([]);
+    setLyricStatus('Searching lyrics…');
+    try {
+      const data = await requestLyrics('/api/lyrics/search', { query });
+      const results = Array.isArray(data?.results) ? data.results : [];
+      setLyricResults(results);
+      setLyricStatus(results.length ? 'Choose the lyrics that match this recording.' : 'No lyrics found. Try a different song or artist name.');
+    } catch (error) {
+      if (error.name !== 'AbortError') setLyricStatus(lyricsErrorMessage(error));
+    }
+  }
+
+  async function pickLyrics(result) {
+    if (lyricBusy) return;
+    const onPick = lyricsPick.current;
+    setLyricStatus(`Loading lyrics from ${result.source === 'lrclib' ? 'LRCLIB' : 'Genius'}…`);
+    try {
+      const data = await requestLyrics('/api/lyrics/fetch', { source: result.source, ref: result.ref });
+      lyricsDialog.current.close();
+      onPick?.(data?.text ?? '');
+    } catch (error) {
+      if (error.name !== 'AbortError') setLyricStatus(lyricsErrorMessage(error));
+    }
   }
 
   function removeHistoryEntry(id, title) {
@@ -121,26 +248,29 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
       >
         <form id="upload-form" ref={uploadForm} onSubmit={submitUpload}>
           <h2 id="upload-title">Load audio</h2>
-          <label className={activeField === 'song' ? 'file-drop is-dragging' : 'file-drop'} data-file-drop="song">
-            <span id="song-file-label">{split ? 'Accompaniment file' : 'Audio file'}</span>
-            <span className="file-drop-hint" id="song-file-hint">Drop an audio file here or choose a file.</span>
-            <input
-              id="song-file"
-              type="file"
-              accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg"
-              aria-labelledby="song-file-label"
-              aria-describedby="song-file-hint"
-              onChange={() => setUploadError('')}
-              required
-            />
-          </label>
           <label>
             File type
-            <select id="source-type" value={sourceType} onChange={(event) => updateSourceType(event.target.value)}>
+            <select id="source-type" value={sourceType} disabled={importing} onChange={(event) => updateSourceType(event.target.value)}>
               <option value="mix">Full song mix</option>
               <option value="lead">Isolated lead vocal</option>
               <option value="split">Accompaniment with separate lead vocal</option>
+              <option value="psarc">Rocksmith PSARC</option>
             </select>
+          </label>
+          <label className={activeField === 'song' ? 'file-drop is-dragging' : 'file-drop'} data-file-drop="song">
+            <span id="song-file-label">{psarc ? 'PSARC file' : split ? 'Accompaniment file' : 'Audio file'}</span>
+            <span className="file-drop-hint" id="song-file-hint">{psarc ? 'Drop a .psarc file here or choose a file.' : 'Drop an audio file here or choose a file.'}</span>
+            <input
+              key={psarc ? 'psarc' : 'audio'}
+              id="song-file"
+              type="file"
+              accept={psarc ? '.psarc' : 'audio/*,.wav,.mp3,.m4a,.flac,.ogg'}
+              aria-labelledby="song-file-label"
+              aria-describedby="song-file-hint"
+              onChange={() => setUploadError('')}
+              disabled={importing}
+              required
+            />
           </label>
           <label
             className={activeField === 'lead' ? 'file-drop is-dragging' : 'file-drop'}
@@ -160,7 +290,7 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
               required={split}
             />
           </label>
-          <label>
+          <label hidden={psarc}>
             Lyrics file (optional)
             <input
               id="lyrics-file"
@@ -171,12 +301,48 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
           </label>
           <div>
             <p className="upload-drop-error" id="upload-drop-error" role="status">{uploadError}</p>
-            <p id="upload-hint">{uploadHints[sourceType]}</p>
+            <p id="upload-hint" role="status">{importing ? 'Isolating vocals and importing timed lyrics…' : uploadHints[sourceType]}</p>
           </div>
-          <p>Audio files can be up to 100 MB and 15 minutes each.</p>
+          <p>{psarc ? 'Archives can be up to 100 MB. Songs can be up to 15 minutes.' : 'Audio files can be up to 100 MB and 15 minutes each.'}</p>
           <div className="actions">
             <button id="cancel-upload" className="button secondary" type="button" onClick={() => uploadDialog.current.close()}>Cancel</button>
-            <button className="button primary" type="submit">Prepare audio</button>
+            <button className="button primary" type="submit" disabled={importing}>{psarc ? 'Import PSARC' : 'Prepare audio'}</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="lyrics-dialog" aria-labelledby="lyrics-title" ref={lyricsDialog} onClose={closeLyrics}>
+        <form className="lyrics-search" onSubmit={searchLyrics}>
+          <h2 id="lyrics-title">Find lyrics</h2>
+          <p>Searched from this file's name. Pick the result that matches the recording.</p>
+          <label>
+            Song or artist
+            <input
+              type="search"
+              maxLength={200}
+              value={lyricsQuery}
+              disabled={lyricBusy}
+              onChange={(event) => setLyricsQuery(event.target.value)}
+            />
+          </label>
+          <div className="actions">
+            <button className="button secondary" type="submit" disabled={lyricBusy || !lyricsQuery.trim()}>Search</button>
+          </div>
+          <p role="status">{lyricStatus}</p>
+          {lyricResults.length > 0 && (
+            <ul className="lyrics-results" aria-label="Lyrics results">
+              {lyricResults.map((result) => (
+                <li key={`${result.source}-${result.ref}`}>
+                  <button type="button" disabled={lyricBusy} onClick={() => pickLyrics(result)}>
+                    <span>{result.title}{result.artist && <small>{result.artist}</small>}</span>
+                    <small>{result.source === 'lrclib' ? 'LRCLIB' : 'Genius'} · {result.synced ? 'Timed lines' : 'Plain text'}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="actions">
+            <button className="button secondary" type="button" onClick={() => lyricsDialog.current.close()}>Close</button>
           </div>
         </form>
       </dialog>

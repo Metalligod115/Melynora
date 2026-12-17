@@ -3,7 +3,7 @@ import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, listAudioInputs, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
-import { hasWordTimings, lineProgress, lyricIndexAt, parseLyrics, wordProgress } from './lyrics.js';
+import { hasTimestamps, hasWordTimings, lineProgress, lyricIndexAt, lyricsSearchQuery, parseLyrics, wordProgress } from './lyrics.js';
 import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
 
@@ -106,6 +106,7 @@ export function mountPracticeSession(root, dialogs) {
     $('practice-controls').hidden = !practice;
     $('end-session').disabled = !ready && !loading;
     $('position').disabled = !canScrubTimeline({ ready, scoredRun });
+    $('reset-timeline').disabled = $('position').disabled;
     $('loop').disabled = !ready || transport.duration < 0.5;
     $('loop-fields').hidden = !$('loop').checked;
     $('speed').disabled = !ready || !transport.metrics().preservesPitch;
@@ -116,6 +117,8 @@ export function mountPracticeSession(root, dialogs) {
     $('finish').hidden = !scoredRun;
     $('mic-delay').disabled = scoredRun || playing;
     $('mic').disabled = !ready;
+    const findButton = $('find-lyrics');
+    if (findButton) findButton.hidden = !ready || Boolean(song?.isDemo);
     const syncButton = $('sync-lyrics');
     if (syncButton) {
       syncButton.hidden = !ready || Boolean(song?.isDemo) || hasWordTimings(song?.lyrics);
@@ -447,6 +450,7 @@ export function mountPracticeSession(root, dialogs) {
         sourceFile: demo ? null : (leadFile ?? file),
         targets, range: pitchRange(targets), duration,
         lyrics: parseLyrics(lyrics, duration),
+        lyricsTimed: hasTimestamps(lyrics),
         metrics, preparationMs: performance.now() - started,
         knownReference,
       };
@@ -462,6 +466,9 @@ export function mountPracticeSession(root, dialogs) {
         : 'Listening and loop practice available. Load an isolated lead vocal to use pitch feedback.';
       $('preparation').textContent = description + (saved ? ` · ${saved} saved ${saved === 1 ? 'result' : 'results'}` : '');
       renderLyrics();
+      // Line-only lyrics highlight a whole line at a time; align them to the audio
+      // so each word lights up as it is sung. Runs in the background, like "Sync words".
+      if (song.lyrics.length && song.sourceFile && !hasWordTimings(song.lyrics)) void syncSongLyrics();
       $('try-demo').hidden = Boolean(demo);
       if (song.knownReference) {
         const reference = song.knownReference;
@@ -723,6 +730,29 @@ export function mountPracticeSession(root, dialogs) {
     paint();
   }
 
+  // Opens the search dialog prefilled from the file name. Picked lyrics replace
+  // the current ones; timing them to the audio stays a manual "Sync words" step.
+  function findSongLyrics() {
+    if (!song || song.isDemo) return;
+    const targetSong = song;
+    dialogs.openLyrics({
+      query: lyricsSearchQuery(targetSong.title),
+      onPick(text) {
+        if (song !== targetSong) return;
+        const lines = parseLyrics(text, targetSong.duration);
+        if (!lines.length) {
+          status('Those lyrics could not be read. Try another result.');
+          return;
+        }
+        targetSong.lyrics = lines;
+        targetSong.lyricsTimed = hasTimestamps(text);
+        status('Lyrics loaded. Use Sync words to light up each word as it is sung.');
+        renderLyrics();
+        renderControls();
+      },
+    });
+  }
+
   async function syncSongLyrics() {
     if (!song?.sourceFile || syncController) return;
     const targetSong = song;
@@ -734,7 +764,11 @@ export function mountPracticeSession(root, dialogs) {
       const form = new FormData();
       form.append('audio', targetSong.sourceFile, targetSong.sourceFile.name || 'audio.m4a');
       if (targetSong.lyrics.length) {
-        form.append('lyrics', JSON.stringify(targetSong.lyrics.map(({ start, end, text }) => ({ start, end, text }))));
+        // Plain-text lines only have an even spread of times; sending those as
+        // hints pulls the aligner off the real timing, so send text alone.
+        form.append('lyrics', JSON.stringify(targetSong.lyrics.map(({ start, end, text }) => (
+          targetSong.lyricsTimed ? { start, end, text } : { text }
+        ))));
       }
       const response = await fetch('/api/lyrics/sync', { method: 'POST', body: form, signal: controller.signal });
       const data = await response.json().catch(() => null);
@@ -832,6 +866,19 @@ export function mountPracticeSession(root, dialogs) {
     targetSnippetLength = Math.max(2.5, Math.min(maximum, targetSnippetLength + step));
     if (!zoomFrame) zoomFrame = requestAnimationFrame(animateZoom);
   }, { passive: false });
+  listen($('reset-timeline'), 'click', () => {
+    transport.pause();
+    dragSelection = null;
+    $('loop').checked = false;
+    loop = null;
+    transport.setLoop(null);
+    repetition = 0;
+    resetSamples();
+    $('results').hidden = true;
+    status();
+    transport.seek(0);
+    renderControls();
+  });
   listen($('position'), 'input', () => {
     const time = Number($('position').value);
     const seek = loop ? Math.max(loop.start - loop.leadIn, Math.min(time, loop.end - 0.05)) : time;
@@ -845,6 +892,11 @@ export function mountPracticeSession(root, dialogs) {
     rate = Number($('speed').value);
     resetSamples(position);
     transport.setRate(rate);
+  });
+  listen($('master-volume'), 'input', () => {
+    const volume = Number($('master-volume').value);
+    transport.setMasterVolume(volume / 100);
+    $('master-value').textContent = `${volume}%`;
   });
   listen($('lead-volume'), 'input', () => {
     const volume = Number($('lead-volume').value);
@@ -869,6 +921,7 @@ export function mountPracticeSession(root, dialogs) {
   }
   listen($('play'), 'click', togglePlayback);
   listen($('finish'), 'click', finishScored);
+  if ($('find-lyrics')) listen($('find-lyrics'), 'click', findSongLyrics);
   if ($('sync-lyrics')) listen($('sync-lyrics'), 'click', syncSongLyrics);
   listen($('flag'), 'click', flagTarget);
   listen($('export'), 'click', exportReport);

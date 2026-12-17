@@ -47,6 +47,8 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
   let pendingLoad = null
   let duration = 0
   let rate = 1
+  let masterVolume = 1
+  let leadVolume = 1
   let loop = null
   let playing = false
   let pendingPlay = null
@@ -155,8 +157,27 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
     }
   }
 
+  function clampVolume(volume) {
+    return Number.isFinite(volume) ? Math.max(0, Math.min(volume, 1)) : null
+  }
+
+  function applyVolumes() {
+    mainAudio.volume = masterVolume
+    leadAudio.volume = masterVolume * leadVolume
+  }
+
   function setLeadVolume(volume) {
-    if (Number.isFinite(volume)) leadAudio.volume = Math.max(0, Math.min(volume, 1))
+    const next = clampVolume(volume)
+    if (next === null) return
+    leadVolume = next
+    applyVolumes()
+  }
+
+  function setMasterVolume(volume) {
+    const next = clampVolume(volume)
+    if (next === null) return
+    masterVolume = next
+    applyVolumes()
   }
 
   function measurements() {
@@ -291,6 +312,7 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
     setLoop,
     setRate,
     setLeadVolume,
+    setMasterVolume,
     position,
     isPlaying: () => playing,
     metrics,

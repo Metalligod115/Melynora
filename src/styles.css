@@ -42,13 +42,42 @@ main { width: min(100% - 40px, 1160px); margin: 0 auto; padding: clamp(27px, 5vw
 .intro { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 26px; }
 .intro-actions { display: grid; gap: 6px; justify-items: end; }
 .intro-load-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
-.youtube-import { display: flex; gap: 8px; }
+.intro:has(.youtube-results), .intro-load-row { align-items: start; }
+.intro-actions, .intro-load-row { min-width: 0; }
+.youtube-import { display: grid; grid-template-columns: minmax(0, 260px) auto; gap: 8px; min-width: 0; }
 .youtube-import input {
-  width: min(260px, 62vw); padding: 9px 12px; min-height: 36px;
+  width: 100%; padding: 9px 12px; min-height: 36px;
   border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #15161b;
 }
 .youtube-import input::placeholder { color: var(--muted); }
-.youtube-status { font-size: .83rem; color: #e3c7a1; text-align: right; }
+.youtube-status, .youtube-results, .youtube-import .quiet, .youtube-recent { grid-column: 1 / -1; }
+.youtube-recent { display: grid; gap: 6px; }
+.youtube-recent-heading { display: flex; align-items: center; justify-content: space-between; font-size: .83rem; color: var(--muted); }
+.youtube-status { font-size: .83rem; color: #e3c7a1; text-align: right; overflow-wrap: anywhere; }
+.youtube-results {
+  list-style: none; margin: 0; padding: 4px; max-height: min(42vh, 360px); overflow: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+}
+.youtube-results button {
+  display: grid; grid-template-columns: 24% 1fr auto; align-items: center; gap: 10px;
+  width: 100%; padding: 8px; border: 0; border-radius: 6px; text-align: left;
+  background: transparent; color: inherit; font-size: .86rem; overflow-wrap: anywhere;
+}
+.youtube-results button:hover, .youtube-results button:focus-visible { background: var(--surface); }
+.youtube-results img { width: 100%; aspect-ratio: 16 / 9; border-radius: 4px; }
+.youtube-results small { display: block; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.lyrics-search { display: grid; gap: 10px; }
+.lyrics-results {
+  list-style: none; margin: 0; padding: 4px; max-height: min(42vh, 360px); overflow: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+}
+.lyrics-results button {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+  width: 100%; padding: 8px; border: 0; border-radius: 6px; text-align: left;
+  background: transparent; color: inherit; font-size: .86rem; overflow-wrap: anywhere;
+}
+.lyrics-results button:hover, .lyrics-results button:focus-visible { background: var(--surface); }
+.lyrics-results small { display: block; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .youtube-status:empty { display: none; }
 .youtube-hint { font-size: .78rem; text-align: right; max-width: 460px; }
 h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -.066em; line-height: 1.06; margin-bottom: 8px; }
@@ -79,7 +108,10 @@ h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -
 canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; background: #12141a; border: 1px solid #2d303a; border-radius: 9px; touch-action: none; }
 .studio input[type="range"] { margin-top: 12px; }
 .timeline-footer { min-height: 39px; flex-wrap: wrap; }
-.timeline-actions { display: flex; gap: 6px; align-items: center; }
+.timeline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.timeline-volume { flex-direction: row; align-items: center; gap: 7px; min-width: 150px; }
+.timeline-volume input { width: 82px; margin: 0 !important; }
+.timeline-volume span { white-space: nowrap; }
 .lyrics { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 4px; }
 .lyrics-window {
   height: calc(3 * 1.75em); overflow: hidden;
@@ -158,6 +190,8 @@ meter::-webkit-meter-optimum-value { background: var(--accent); }
 .practice-controls input[type="range"] { margin: 6px 0 9px; }
 .transport { display: flex; gap: 8px; margin-top: 14px; }
 .transport .primary { flex: 1; }
+.master-volume { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 120px; font-size: .85rem; color: var(--muted); }
+.master-volume input[type="range"] { margin: 0; }
 .status { margin-top: 9px; color: #e3c7a1; }
 
 .results, .diagnostics { margin-top: 16px; }
@@ -198,7 +232,7 @@ dialog .actions { justify-content: end; margin-top: 8px; }
   .intro, .studio-heading, .result-heading { align-items: start; flex-direction: column; }
   .intro-actions, .intro-load-row { justify-items: start; justify-content: start; width: 100%; }
   .youtube-status, .youtube-hint { text-align: left; }
-  .youtube-import { flex-wrap: wrap; }
+  .youtube-import { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
   .song { flex-wrap: wrap; gap: 8px; }
   .song-info { min-width: 50%; }
 }

@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { handleLyricsSync, handleYoutubeImport, handleYoutubeLyrics } from './youtube-import.js';
+import { handlePsarcImport } from './psarc-import.js';
+import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch } from './youtube-import.js';
 
 const port = Number(process.env.PORT ?? 4173);
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
@@ -32,13 +33,16 @@ const server = createServer(async (request, response) => {
     }
   }
   const path = request.url?.split('?')[0];
-  if (path === '/api/youtube' || path === '/api/youtube/lyrics' || path === '/api/lyrics/sync') {
+  if (path === '/api/psarc' || path === '/api/youtube' || path === '/api/youtube/search' || path === '/api/lyrics/sync' || path === '/api/lyrics/search' || path === '/api/lyrics/fetch') {
     if (request.method !== 'POST') {
       response.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: `POST to ${path}.` }));
       return;
     }
-    if (path === '/api/lyrics/sync') await handleLyricsSync(request, response);
-    else if (path === '/api/youtube/lyrics') await handleYoutubeLyrics(request, response);
+    if (path === '/api/psarc') await handlePsarcImport(request, response);
+    else if (path === '/api/lyrics/sync') await handleLyricsSync(request, response);
+    else if (path === '/api/youtube/search') await handleYoutubeSearch(request, response);
+    else if (path === '/api/lyrics/search') await handleLyricsSearch(request, response);
+    else if (path === '/api/lyrics/fetch') await handleLyricsFetch(request, response);
     else await handleYoutubeImport(request, response);
     return;
   }

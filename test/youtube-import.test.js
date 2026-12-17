@@ -1,6 +1,60 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal } from 'node:assert/strict';
-import { parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { handleYoutubeSearch, parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+
+test('YouTube search returns unique practice videos in order without downloading audio', async () => {
+  const video = { id: 'dQw4w9WgXcQ', title: 'Song', channel: 'Artist', duration: 900 };
+  const response = {
+    writeHead(status) { this.status = status; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+  const calls = [];
+  await handleYoutubeSearch([JSON.stringify({ query: '  Artist & Song ' })], response, async options => {
+    calls.push(options);
+    return JSON.stringify({ entries: [
+      null, { ...video, id: 'bad' }, { ...video, duration: 901 },
+      { ...video, live_status: 'is_live' }, { ...video, live_status: 'is_upcoming' },
+      video, video, { id: 'aqz-KE-bpKQ', title: 'Cover', uploader: 'Band' },
+    ] });
+  });
+  equal(calls.length, 2);
+  for (const args of calls) {
+    equal(args.includes('--flat-playlist'), true);
+    equal(args.includes('--dump-single-json'), true);
+  }
+  deepStrictEqual(calls.map(args => args.slice(-1)[0]).sort(), ['ytsearch15:Artist & Song', 'ytsearch15:Artist & Song isolated vocals']);
+  equal(response.status, 200);
+  deepStrictEqual(response.body.results, [video, { id: 'aqz-KE-bpKQ', title: 'Cover', channel: 'Band', duration: null }]);
+});
+
+test('YouTube search ranks isolated vocals matches first', async () => {
+  const response = {
+    writeHead(status) { this.status = status; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+  await handleYoutubeSearch([JSON.stringify({ query: 'Song' })], response, async args => {
+    const vocals = args.at(-1).includes('isolated vocals');
+    return JSON.stringify({ entries: vocals
+      ? [{ id: 'vocalsAAAAA', title: 'Song - Isolated Vocals', channel: 'A', duration: 200 }]
+      : [{ id: 'plainBBBBBB', title: 'Song official', channel: 'B', duration: 200 },
+        { id: 'vocalsAAAAA', title: 'Song - Isolated Vocals', channel: 'A', duration: 200 }] });
+  });
+  equal(response.status, 200);
+  deepStrictEqual(response.body.results.map(video => video.id), ['vocalsAAAAA', 'plainBBBBBB']);
+});
+
+test('YouTube search still works when the isolated vocals search fails', async () => {
+  const response = {
+    writeHead(status) { this.status = status; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+  await handleYoutubeSearch([JSON.stringify({ query: 'Song' })], response, async args => {
+    if (args.at(-1).includes('isolated vocals')) throw new Error('boom');
+    return JSON.stringify({ entries: [{ id: 'plainBBBBBB', title: 'Song official', channel: 'B', duration: 200 }] });
+  });
+  equal(response.status, 200);
+  deepStrictEqual(response.body.results.map(video => video.id), ['plainBBBBBB']);
+});
 
 test('parses watch, short, shorts, music and bare-id youtube references', () => {
   equal(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');

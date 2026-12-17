@@ -252,3 +252,26 @@ export function lineProgress(line, time) {
 export function hasWordTimings(lines) {
   return Array.isArray(lines) && lines.some((line) => line?.words?.length > 0);
 }
+
+const AUDIO_EXTENSION = /\.(?:mp3|m4a|mp4|wav|flac|ogg|opus|webm|aac)$/i;
+const NOISE_TAG = /official|video|audio|lyrics?|hd|4k|remaster(?:ed)?|explicit|visualizer|isolated|vocals?|stems?|instrumental|karaoke/i;
+
+// Search text for a lyrics lookup, from an audio file name or a video title:
+// drops the extension, promo tags like "(Official Video)" and vocal-stem labels.
+export function lyricsSearchQuery(name) {
+  return String(name ?? '')
+    .replace(AUDIO_EXTENSION, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s*[([][^)\]]*[)\]]/g, (group) => (NOISE_TAG.test(group) ? ' ' : group))
+    .replace(/\s*[-–]\s*(?:isolated\s+vocals?|vocals?|instrumental)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// True when the input carries its own timestamps (LRC, SRT, VTT or timed
+// arrays). Plain text does not: its times are only an even spread.
+export function hasTimestamps(input) {
+  if (Array.isArray(input)) return true;
+  if (typeof input !== 'string' || !input.trim()) return false;
+  return Boolean(parseLrc(input) || parseTimedBlocks(input));
+}

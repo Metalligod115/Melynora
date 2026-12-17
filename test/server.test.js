@@ -22,6 +22,8 @@ before(async () => {
   });
   await copyFile(new URL('../server.js', import.meta.url), join(deployment, 'server.mjs'));
   await copyFile(new URL('../youtube-import.js', import.meta.url), join(deployment, 'youtube-import.js'));
+  await copyFile(new URL('../psarc-import.js', import.meta.url), join(deployment, 'psarc-import.js'));
+  await copyFile(new URL('../psarc-import.py', import.meta.url), join(deployment, 'psarc-import.py'));
   assets = await readdir(join(outDir, 'assets'));
 });
 
@@ -75,6 +77,22 @@ test('serves the Vite build locally', { timeout: 5000 }, async (t) => {
   assert.equal((await fetch(`${address}/assets/unknown.js`)).status, 404);
 });
 
+test('PSARC import requires POST and rejects invalid archives before invoking Python', { timeout: 5000 }, async (t) => {
+  const address = await startServer(t, undefined, { PYTHON_PATH: join(deployment, 'no-such-python') });
+  const url = `${address}/api/psarc`;
+  const get = await fetch(url);
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get('allow'), 'POST');
+  const invalid = await fetch(url, { method: 'POST', body: 'invalid archive' });
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /valid Rocksmith 2014 PSARC/);
+  const archive = Buffer.alloc(32);
+  archive.write('PSAR');
+  const unavailable = await fetch(url, { method: 'POST', body: archive });
+  assert.equal(unavailable.status, 503);
+  assert.match((await unavailable.json()).error, /requires Python/);
+});
+
 test('the shared tester password protects the page and its browser modules', { timeout: 5000 }, async (t) => {
   const password = 'integration-test-password';
   const address = await startServer(t, password);
@@ -113,14 +131,26 @@ test('youtube import validates urls and reports a missing yt-dlp clearly', { tim
   assert.match((await missing.json()).error, /yt-dlp/);
   const bareId = await post({ url: 'dQw4w9WgXcQ' });
   assert.equal(bareId.status, 503);
-  const lyrics = (body) => fetch(`${address}/api/youtube/lyrics`, {
+  const search = (query) => fetch(`${address}/api/youtube/search`, {
+    method: 'POST', body: JSON.stringify({ query }),
+  });
+  assert.equal((await fetch(`${address}/api/youtube/search`)).status, 405);
+  assert.equal((await search('   ')).status, 400);
+  assert.equal((await search('a'.repeat(201))).status, 400);
+  assert.equal((await search('Artist song')).status, 503);
+  // Lyrics are searched on request only; these checks stay off the network.
+  const lyricsPost = (path, body) => fetch(`${address}/api/lyrics/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
-  assert.equal((await fetch(`${address}/api/youtube/lyrics`)).status, 405);
-  assert.equal((await lyrics({ url: 'https://example.com/watch?v=dQw4w9WgXcQ' })).status, 400);
-  assert.equal((await lyrics({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })).status, 503);
+  assert.equal((await fetch(`${address}/api/youtube/lyrics`)).status, 404);
+  assert.equal((await fetch(`${address}/api/lyrics/search`)).status, 405);
+  assert.equal((await lyricsPost('search', { query: '   ' })).status, 400);
+  assert.equal((await lyricsPost('search', { query: 'a'.repeat(201) })).status, 400);
+  assert.equal((await fetch(`${address}/api/lyrics/fetch`)).status, 405);
+  assert.equal((await lyricsPost('fetch', { source: 'lrclib', ref: 'abc' })).status, 400);
+  assert.equal((await lyricsPost('fetch', { source: 'genius', ref: 'https://example.com/song' })).status, 400);
 });
 
 test('lyrics sync endpoint validates multipart uploads and reports missing python clearly', { timeout: 5000 }, async (t) => {
