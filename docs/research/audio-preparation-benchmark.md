@@ -157,4 +157,4 @@ What follows from it:
 
 ## Remaining
 
-Repeat the quality comparison on permitted full-length songs with backing vocals and processed leads. That overlaps the reference material for [#16](https://github.com/Metalligod115/Melynora/issues/16).
+Moved to [#16](https://github.com/Metalligod115/Melynora/issues/16): repeat the quality comparison on permitted full-length songs with backing vocals and processed leads, using the same recordings as the scoring validation.
