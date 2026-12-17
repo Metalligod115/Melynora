@@ -129,7 +129,6 @@ export function mountPracticeSession(root, dialogs) {
     $('start-label').textContent = playing ? 'Pause' : !ready ? 'Load demo'
       : !practice ? (micChecked ? 'Start sing-along' : 'Check microphone')
       : position > 0 && position < transport.duration ? 'Resume practice' : 'Start practicing';
-    $('song-art').classList.toggle('is-file', !song?.isDemo);
     updateZoomButtons();
     $('finish').hidden = !scoredRun;
     $('mic-delay').disabled = scoredRun || playing;
@@ -440,6 +439,7 @@ export function mountPracticeSession(root, dialogs) {
     transport.clear();
     transport.setRate(1);
     $('song-title').textContent = 'No audio loaded';
+    $('song-cover').removeAttribute('src');
     $('lyrics').hidden = true;
     currentLyricIndex = -1;
     currentLyricEl = null;
@@ -469,13 +469,15 @@ export function mountPracticeSession(root, dialogs) {
     idleTimer = setTimeout(() => endSession(idleMessage), SESSION_IDLE_MS);
   }
 
-  async function loadSong({ title, file, leadFile, solo = false, demo = null, lyrics = null }, { deferMic = false } = {}) {
+  async function loadSong({ title, file, leadFile, solo = false, demo = null, lyrics = null, artwork = null }, { deferMic = false } = {}) {
     endSession('Opening audio…');
     const controller = new AbortController();
     const { signal } = controller;
     loading = controller;
     markSessionActivity();
     $('song-title').textContent = title;
+    const cover = $('song-cover');
+    if (demo || artwork) cover.src = demo ? cover.dataset.demoSrc : artwork;
     $('progress').value = 0;
     $('progress').hidden = false;
     renderControls();

@@ -39,13 +39,15 @@ async function downloadVideo(url, signal) {
   return { title, file, leadFile: null, solo: true, lyrics: null };
 }
 
+const thumbnailUrl = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+
 function VideoList({ label, videos, onPick }) {
   return (
     <ul className="youtube-results" aria-label={label}>
       {videos.map(video => (
         <li key={video.id}>
           <button type="button" onClick={() => onPick(video)}>
-            <img src={`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`} alt="" loading="lazy" />
+            <img src={thumbnailUrl(video.id)} alt="" loading="lazy" />
             <span>{video.title}<small>{video.channel}</small></span>
             {video.duration && <small>{Math.floor(video.duration / 60)}:{String(video.duration % 60).padStart(2, '0')}</small>}
           </button>
@@ -118,7 +120,7 @@ export default function YoutubeImport({ onImport }) {
         }
         if (controller.signal.aborted) return;
         dialog.current.close();
-        onImport(selection);
+        onImport({ ...selection, artwork: thumbnailUrl(video.id) });
         const next = rememberYoutubeVideo(video);
         setHistory(next);
         void pruneYoutubeAudio(next.map((item) => item.id));

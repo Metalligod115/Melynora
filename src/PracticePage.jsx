@@ -54,7 +54,8 @@ function CurrentSong({ onImport }) {
     <section className="song" aria-label="Current song">
       <div className="song-details">
         <div className="song-art" id="song-art">
-          <img src={cover} alt="" width="56" height="56" />
+          <img id="song-cover" data-demo-src={cover} alt="" width="56" height="56"
+            onError={event => event.currentTarget.removeAttribute('src')} />
           <Music2 />
         </div>
         <div className="song-info">

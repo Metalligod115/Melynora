@@ -8,7 +8,7 @@ import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeI
 const port = Number(process.env.PORT ?? 4173);
 const types = {
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
-  svg: 'image/svg+xml', webp: 'image/webp', woff2: 'font/woff2',
+  svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', woff2: 'font/woff2',
 };
 const testPassword = process.env.MELYNORA_TEST_PASSWORD;
 if (testPassword === '') throw new Error('MELYNORA_TEST_PASSWORD is set but empty.');
@@ -50,7 +50,7 @@ const server = createServer(async (request, response) => {
     else await handleYoutubeImport(request, response);
     return;
   }
-  const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css|svg|webp|woff2)$/.test(path) && path.slice(1);
+  const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css|svg|png|webp|woff2)$/.test(path) && path.slice(1);
   if (!['GET', 'HEAD'].includes(request.method)) {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;

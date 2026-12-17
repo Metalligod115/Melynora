@@ -120,42 +120,45 @@ const hitEffectsFor = (canvas) => {
   return hitEffects.get(canvas);
 };
 
-function drawHitEffects(context, effects, now, { head, y, left, top, right, bottom }) {
+function drawHitEffects(context, effects, now, { head, y, left, top, right, bottom, trailWidth }) {
   const { sparks, glow } = effects.frame(now);
   if (!sparks.length && !glow) return;
   context.save();
   context.beginPath();
   context.rect(left, top, right - left, bottom - top);
   context.clip();
+  // Grow the burst more gently than the stroke to keep nearby notes visible.
+  const effectScale = Math.sqrt(trailWidth / 5);
   // Additive blending reads as light: it brightens the lines underneath
   // instead of painting over them.
   context.globalCompositeOperation = 'lighter';
   if (glow) {
     const row = y(glow.note);
-    const halo = context.createRadialGradient(head, row, 0, head, row, glow.radius);
+    const radius = glow.radius * effectScale;
+    const halo = context.createRadialGradient(head, row, 0, head, row, radius);
     halo.addColorStop(0, `rgba(141, 255, 236, ${0.55 * glow.intensity})`);
     halo.addColorStop(0.45, `rgba(141, 255, 236, ${0.2 * glow.intensity})`);
     halo.addColorStop(1, 'rgba(141, 255, 236, 0)');
     context.globalAlpha = 1;
     context.fillStyle = halo;
-    context.fillRect(head - glow.radius, row - glow.radius, glow.radius * 2, glow.radius * 2);
+    context.fillRect(head - radius, row - radius, radius * 2, radius * 2);
   }
   context.lineCap = 'round';
   for (const { note, dx, dy, tailX, tailY, size, alpha, color } of sparks) {
     const row = y(note);
-    const sparkX = head + dx;
-    const sparkY = row + dy;
+    const sparkX = head + dx * effectScale;
+    const sparkY = row + dy * effectScale;
     context.globalAlpha = alpha * 0.65;
     context.strokeStyle = color;
-    context.lineWidth = size;
+    context.lineWidth = size * effectScale;
     context.beginPath();
-    context.moveTo(head + tailX, row + tailY);
+    context.moveTo(head + tailX * effectScale, row + tailY * effectScale);
     context.lineTo(sparkX, sparkY);
     context.stroke();
     context.globalAlpha = alpha;
     context.fillStyle = '#f4ffff';
     context.beginPath();
-    context.arc(sparkX, sparkY, size, 0, Math.PI * 2);
+    context.arc(sparkX, sparkY, size * effectScale, 0, Math.PI * 2);
     context.fill();
   }
   context.restore();
@@ -212,6 +215,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     : note === playing.voice ? '#64dfc1' : '#beb0ff';
   const noteScale = noteScaleLayout({ low, high, top, bottom, lit: [playing.reference, playing.voice].filter((note) => note !== null) });
   const semitone = (bottom - top) / (high - low);
+  const trailWidth = Math.max(6, Math.min(8, semitone * 0.65));
   for (const { note, lit } of noteScale.labels) {
     if (!lit) continue;
     context.globalAlpha = 0.09;
@@ -273,7 +277,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   context.clip();
   function drawWave(color, noteAt) {
     context.strokeStyle = color;
-    context.lineWidth = 3;
+    context.lineWidth = trailWidth;
     context.lineCap = 'round';
     context.lineJoin = 'round';
     context.beginPath();
@@ -288,18 +292,20 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
         segment = null;
         continue;
       }
-      const point = { x: x((index + step / 2) * FRAME_SECONDS), y: y(note) };
+      // Ease single-frame jumps without shifting endpoints or bridging silence.
+      const next = index + step < lastFrame ? noteAt(index + step) : null;
+      const smoothNote = previous && next !== null ? (previous.note + 2 * note + next) / 4 : note;
+      const point = { x: x((index + step / 2) * FRAME_SECONDS), y: y(smoothNote), note };
       const startX = x(index * FRAME_SECONDS);
       if (!previous) context.moveTo(startX, point.y);
       else context.quadraticCurveTo(previous.x, previous.y, (previous.x + point.x) / 2, (previous.y + point.y) / 2);
       previous = point;
-      const labeledPoint = { ...point, note };
       if (!segment) {
         // The stroke begins at the frame's leading edge, not the sample midpoint,
         // so the start label is anchored there to line up with the trail.
-        segment = { start: { ...labeledPoint, x: startX }, end: labeledPoint };
+        segment = { start: { ...point, x: startX }, end: point };
         segments.push(segment);
-      } else segment.end = labeledPoint;
+      } else segment.end = point;
     }
     if (previous) context.lineTo(previous.x, previous.y);
     context.stroke();
@@ -325,7 +331,8 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     context.font = 'bold 11px system-ui';
     // Start labels are left-aligned so their left edge sits on the trail's first
     // sample; end labels are right-aligned so their right edge sits on its last.
-    for (const [trails, color, offset] of [[referenceTrails, '#beb0ff', -7], [voiceTrails, '#64dfc1', 14]]) {
+    const labelOffset = trailWidth / 2 + 8;
+    for (const [trails, color, offset] of [[referenceTrails, '#beb0ff', -labelOffset], [voiceTrails, '#64dfc1', labelOffset + 3]]) {
       for (const { start, end } of trails) {
         const sameNote = Math.round(start.note) === Math.round(end.note);
         const labels = sameNote ? [[start, 'left']] : [[start, 'left'], [end, 'right']];
@@ -352,7 +359,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     context.lineTo(head + 6, top - 8);
     context.lineTo(head, top + 1);
     context.fill();
-    drawHitEffects(context, effects, now, { head, y, left, top, right, bottom });
+    drawHitEffects(context, effects, now, { head, y, left, top, right, bottom, trailWidth });
   }
   return effects.alive;
 }
