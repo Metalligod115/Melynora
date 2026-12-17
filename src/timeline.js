@@ -1,3 +1,4 @@
+import { createHitEffects } from './hit-effects.js';
 import { comparePitch, FRAME_SECONDS, pitchName } from './scoring.js';
 
 const toNote = (hz) => 69 + 12 * Math.log2(hz / 440);
@@ -112,10 +113,70 @@ export function pitchRange(targets) {
   return [Math.floor(Math.min(low - 2, center - 5)), Math.ceil(Math.max(high + 2, center + 5))];
 }
 
-export function drawTimeline(canvas, { duration, time, targets, samples, range, loop, snippetLength = 5, showNoteLabels = true }) {
+// Hit effects keep state between frames (bursts in flight, how long a note
+// has been held), so each canvas gets its own.
+const hitEffects = new WeakMap();
+const hitEffectsFor = (canvas) => {
+  if (!hitEffects.has(canvas)) hitEffects.set(canvas, createHitEffects());
+  return hitEffects.get(canvas);
+};
+
+function drawHitEffects(context, effects, now, { head, y, left, top, right, bottom }) {
+  const { rings, sparks, glow, flash } = effects.frame(now);
+  if (!rings.length && !sparks.length && !glow && !flash) return;
+  context.save();
+  context.beginPath();
+  context.rect(left, top, right - left, bottom - top);
+  context.clip();
+  // Additive blending reads as light: it brightens the lines underneath
+  // instead of painting over them.
+  context.globalCompositeOperation = 'lighter';
+  if (flash) {
+    context.globalAlpha = 0.45 * flash;
+    context.fillStyle = '#8dffec';
+    context.fillRect(head - 2.5, top, 5, bottom - top);
+  }
+  if (glow) {
+    const row = y(glow.note);
+    const halo = context.createRadialGradient(head, row, 0, head, row, glow.radius);
+    halo.addColorStop(0, `rgba(141, 255, 236, ${0.55 * glow.intensity})`);
+    halo.addColorStop(0.45, `rgba(141, 255, 236, ${0.2 * glow.intensity})`);
+    halo.addColorStop(1, 'rgba(141, 255, 236, 0)');
+    context.globalAlpha = 1;
+    context.fillStyle = halo;
+    context.fillRect(head - glow.radius, row - glow.radius, glow.radius * 2, glow.radius * 2);
+  }
+  for (const { note, radius, width, alpha, core } of rings) {
+    const row = y(note);
+    context.globalAlpha = alpha;
+    context.strokeStyle = '#8dffec';
+    context.lineWidth = width;
+    context.beginPath();
+    context.arc(head, row, radius, 0, Math.PI * 2);
+    context.stroke();
+    if (!core) continue;
+    context.globalAlpha = 0.9 * core;
+    context.fillStyle = '#ffffff';
+    context.beginPath();
+    context.arc(head, row, 2 + 4 * core, 0, Math.PI * 2);
+    context.fill();
+  }
+  for (const { note, dx, dy, size, alpha, color } of sparks) {
+    context.globalAlpha = alpha;
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(head + dx, y(note) + dy, size, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+// Returns whether hit effects are still animating, so a caller that only
+// repaints on changes knows to keep drawing until they have played out.
+export function drawTimeline(canvas, { duration, time, targets, samples, range, loop, snippetLength = 5, showNoteLabels = true, isPlaying = false, reducedMotion = false, now = performance.now() }) {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
-  if (!width || !height) return;
+  if (!width || !height) return false;
   const scale = window.devicePixelRatio || 1;
   const pixelWidth = Math.round(width * scale);
   const pixelHeight = Math.round(height * scale);
@@ -153,6 +214,10 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   };
   const playing = duration ? notesAtPlayhead(time, targets, voiceNote) : { reference: null, voice: null };
   const matched = playing.reference !== null && playing.reference === playing.voice;
+  const effects = hitEffectsFor(canvas);
+  // No song (or a new one loading): drop anything left over from the last.
+  if (!duration) effects.reset();
+  else effects.update({ now, time, matched, note: playing.reference, playing: isPlaying, reducedMotion });
   const litColor = (note) => matched && note === playing.reference ? '#8dffec'
     : note === playing.voice ? '#64dfc1' : '#beb0ff';
   const noteScale = noteScaleLayout({ low, high, top, bottom, lit: [playing.reference, playing.voice].filter((note) => note !== null) });
@@ -297,5 +362,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     context.lineTo(head + 6, top - 8);
     context.lineTo(head, top + 1);
     context.fill();
+    drawHitEffects(context, effects, now, { head, y, left, top, right, bottom });
   }
+  return effects.alive;
 }
