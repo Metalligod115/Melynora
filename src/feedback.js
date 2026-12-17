@@ -144,11 +144,3 @@ export function describeSection(section) {
   return { tone, label: 'Some notes high, some low' };
 }
 
-// The lowest-scoring sections worth repeating, in song order.
-export function weakestSections(sections, { limit = 2, below = 65 } = {}) {
-  return sections
-    .filter((section) => section.score !== null && section.score < below)
-    .sort((a, b) => a.score - b.score || a.start - b.start)
-    .slice(0, limit)
-    .sort((a, b) => a.start - b.start);
-}

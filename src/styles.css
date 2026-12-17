@@ -385,7 +385,9 @@ meter::-webkit-meter-optimum-value { background: var(--voice); }
 .section-heading b { color: var(--text); font-variant-numeric: tabular-nums; }
 .section-score { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .section-label { font-size: .84rem; margin-top: 2px; }
-.section-practice { margin-top: 12px; min-height: 34px; font-size: .82rem; padding-inline: 10px; align-self: flex-start; }
+/* Keep buttons on one line across a row of cards. */
+.result-sections li > :not(.section-practice):nth-last-child(2) { margin-bottom: 12px; }
+.section-practice { margin-top: auto; min-height: 34px; font-size: .82rem; padding-inline: 10px; align-self: flex-start; }
 .results > .actions { margin-top: 20px; }
 .actions { flex-wrap: wrap; gap: 10px; }
 .session-footer { margin-top: 16px; gap: 12px; align-items: flex-start; justify-content: space-between; }

@@ -3,7 +3,7 @@ import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, listAudioInputs, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, SCORING, summarize } from './scoring.js';
-import { breakdown, describeSection, points, tips, verdict, weakestSections, withheldReason } from './feedback.js';
+import { breakdown, describeSection, points, tips, verdict, withheldReason } from './feedback.js';
 import { buildReferenceNotes } from './reference-notes.js';
 import { hasTimestamps, hasWordTimings, lineProgress, lyricIndexAt, lyricsSearchQuery, parseLyrics, wordProgress } from './lyrics.js';
 import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
@@ -852,7 +852,6 @@ export function mountPracticeSession(root, dialogs) {
     $('result-tips').replaceChildren(...advice.map((tip) => node('li', '', tip)));
 
     const sections = result.sections.filter((section) => section.targetFrames);
-    const weak = new Set(wholeRun ? weakestSections(sections) : []);
     $('result-sections-heading').hidden = sections.length < 2;
     $('result-sections').hidden = sections.length < 2;
     $('result-sections').replaceChildren(...sections.map((section) => {
@@ -869,7 +868,7 @@ export function mountPracticeSession(root, dialogs) {
         mini.append(...bar(breakdown(section)));
         card.append(mini);
       }
-      if (weak.has(section) && section.end - section.start >= 0.5) {
+      if (wholeRun && section.end - section.start >= 0.5) {
         const button = node('button', 'button secondary section-practice', 'Practice this part');
         button.type = 'button';
         button.dataset.start = section.start;

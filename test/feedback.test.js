@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdown, describeSection, points, tips, verdict, weakestSections, withheldReason } from '../src/feedback.js';
+import { breakdown, describeSection, points, tips, verdict, withheldReason } from '../src/feedback.js';
 import { summarize } from '../src/scoring.js';
 
 const voiced = (hz) => ({ status: 'voiced', hz });
@@ -58,7 +58,7 @@ test('points out a consistent direction of misses and long silences', () => {
   assert.match(tips(perfect)[0], /Excellent/);
 });
 
-test('labels sections and picks the weakest ones in song order', () => {
+test('labels sections by their most common problem', () => {
   const targets = Array(240).fill(220);
   const samples = [
     ...Array(80).fill(voiced(220)),
@@ -67,6 +67,5 @@ test('labels sections and picks the weakest ones in song order', () => {
   ];
   const { sections } = summarize(targets, samples);
   assert.deepEqual(sections.map((section) => describeSection(section).label), ['On pitch', 'Often too low', 'Mostly silent']);
-  assert.deepEqual(weakestSections(sections).map(({ start }) => start), [4, 8]);
   assert.equal(describeSection({ ...sections[0], score: null, targetFrames: 3 }).label, 'Too little melody to judge');
 });
