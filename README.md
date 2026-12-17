@@ -75,7 +75,7 @@ To check the practice screen and audio APIs in a hidden window, run:
 
 Choose **Start practicing** to play the demo and follow the notes.
 
-![The practice screen: the pitch timeline with the active note glowing under the playhead, lyrics, live feedback and playback controls](docs/images/practice.png)
+![The practice screen after a successful match: the note under the playhead glows, sparks fly from the playhead, and the singer's pitch trail follows the melody](docs/images/practice.png)
 
 The bar above the pitch timeline holds:
 
