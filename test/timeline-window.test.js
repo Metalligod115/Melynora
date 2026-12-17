@@ -53,3 +53,48 @@ test('a dragged selection between two x positions spans the expected seconds', (
   equal(from, 95);
   equal(to, 105);
 });
+
+test('note scale groups labels into one band per visible octave', async () => {
+  const { noteScaleLayout } = await import('../src/timeline.js');
+  // B3 (59) .. D5 (74): parts of octaves 3, 4 and 5.
+  const layout = noteScaleLayout({ low: 59, high: 74, top: 20, bottom: 230 });
+  equal(layout.bands.map((band) => band.octave).join(), '3,4,5');
+  const octave4 = layout.bands[1];
+  ok(octave4.numbered);
+  ok(octave4.top < octave4.bottom);
+  // Labels inside a numbered band drop the octave digit; sharps are not labeled.
+  const c4 = layout.labels.find((label) => label.note === 60);
+  equal(c4.text, 'C');
+  ok(layout.labels.every((label) => !label.text.includes('♯')));
+});
+
+test('note scale keeps labels apart and favors C when rows are tight', async () => {
+  const { noteScaleLayout } = await import('../src/timeline.js');
+  const layout = noteScaleLayout({ low: 48, high: 72, top: 20, bottom: 165 });
+  const rows = layout.labels.map((label) => label.row).sort((a, b) => a - b);
+  for (let i = 1; i < rows.length; i++) ok(rows[i] - rows[i - 1] >= 11);
+  for (const c of [48, 60, 72]) ok(layout.labels.some((label) => label.note === c));
+});
+
+test('lit notes always get a label and hide only colliding neighbors', async () => {
+  const { noteScaleLayout } = await import('../src/timeline.js');
+  const base = { low: 55, high: 69, top: 20, bottom: 230 };
+  const plain = noteScaleLayout(base);
+  const lit = noteScaleLayout({ ...base, lit: [61] }); // C♯4 sits between C4 and D4
+  const sharp = lit.labels.find((label) => label.note === 61);
+  ok(sharp.lit);
+  equal(sharp.text, 'C♯');
+  // Grid rows don't move when a note lights up.
+  equal(lit.gridRows.join(), plain.gridRows.join());
+  ok(lit.labels.some((label) => label.note === 67)); // G4 is far away and stays
+});
+
+test('notesAtPlayhead reads the reference note and recent voice note', async () => {
+  const { notesAtPlayhead } = await import('../src/timeline.js');
+  const targets = [0, 0, 440, 440, 440];
+  const voice = (index) => (index === 2 ? 69 : null);
+  const at = notesAtPlayhead(0.2, targets, voice); // frame 4, voice lags two frames
+  equal(at.reference, 69);
+  equal(at.voice, 69);
+  equal(notesAtPlayhead(0, targets, voice).reference, null);
+});

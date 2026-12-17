@@ -2,8 +2,68 @@ import { comparePitch, FRAME_SECONDS, pitchName } from './scoring.js';
 
 const toNote = (hz) => 69 + 12 * Math.log2(hz / 440);
 
-export const TIMELINE_PLOT_LEFT = 42;
+export const TIMELINE_PLOT_LEFT = 52;
 export const TIMELINE_PLOT_RIGHT_INSET = 18;
+
+const SCALE_LABEL_GAP = 11;
+// Natural notes in labeling order: when rows are tight, the anchors of each
+// octave (C, then G, E, A) keep their labels before the in-between notes.
+const SCALE_PRIORITY = [0, 7, 4, 9, 2, 5, 11];
+const pitchClass = (note) => ((note % 12) + 12) % 12;
+const noteLetter = (note) => pitchName(440 * 2 ** ((note - 69) / 12)).replace(/-?\d+$/, '');
+const octaveOf = (note) => Math.floor(note / 12) - 1;
+
+// Lays out the note scale left of the plot, grouped by octave: one band per
+// octave carrying a single octave number, with natural-note letters inside it.
+// Label placement depends only on the visible range, so it stays put while
+// notes light up; lit notes always get a label, and only the neighbors that
+// would collide with a lit label are hidden.
+export function noteScaleLayout({ low, high, top, bottom, lit = [] }) {
+  const y = (note) => bottom - (note - low) / (high - low) * (bottom - top);
+  const clamp = (row) => Math.max(top, Math.min(bottom, row));
+  const bands = [];
+  for (let start = Math.floor(low / 12) * 12; start <= high; start += 12) {
+    const first = Math.max(low, start);
+    const last = Math.min(high, start + 11);
+    const bandTop = clamp(y(last + 0.5));
+    const bandBottom = clamp(y(first - 0.5));
+    bands.push({ octave: octaveOf(first), top: bandTop, bottom: bandBottom, numbered: bandBottom - bandTop >= 16 });
+  }
+  const numbered = (note) => bands.find((band) => band.octave === octaveOf(note))?.numbered;
+  const name = (note) => numbered(note) ? noteLetter(note) : noteLetter(note) + octaveOf(note);
+
+  const rows = [];
+  for (const pc of SCALE_PRIORITY) {
+    for (let note = Math.ceil(low); note <= high; note++) {
+      if (pitchClass(note) !== pc) continue;
+      const row = y(note);
+      if (rows.some((other) => Math.abs(other.row - row) < SCALE_LABEL_GAP)) continue;
+      rows.push({ note, row });
+    }
+  }
+  rows.sort((a, b) => b.note - a.note);
+  const litNotes = [...new Set(lit)].filter((note) => note >= low && note <= high);
+  const labels = rows
+    .filter(({ note, row }) => !litNotes.some((other) => other !== note && Math.abs(y(other) - row) < SCALE_LABEL_GAP))
+    .map(({ note, row }) => ({ note, row, text: name(note), lit: litNotes.includes(note) }));
+  for (const note of litNotes) {
+    if (!labels.some((label) => label.note === note)) labels.push({ note, row: y(note), text: name(note), lit: true });
+  }
+  return { bands, gridRows: rows.map(({ row }) => row), labels };
+}
+
+// Notes currently under the playhead: the reference melody's note and the
+// singer's (allowing a few frames of lag, since the mic trails playback).
+export function notesAtPlayhead(time, targets, voiceNote) {
+  const frame = Math.floor(time / FRAME_SECONDS);
+  const reference = targets[frame] ? Math.round(toNote(targets[frame])) : null;
+  let voice = null;
+  for (let index = frame; index >= Math.max(0, frame - 3); index--) {
+    voice = voiceNote(index);
+    if (voice !== null) break;
+  }
+  return { reference, voice };
+}
 
 // The slice of the song currently drawn: snippetLength seconds (or the whole
 // song when shorter), centered on the playhead and clamped to the ends.
@@ -86,17 +146,57 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     context.fillStyle = '#28223a';
     context.fillRect(x(loop.start), top, x(loop.end) - x(loop.start), bottom - top);
   }
-  let previousRow = Infinity;
-  for (let note = low; note <= high; note++) {
-    const row = Math.round(y(note));
-    const label = pitchName(440 * 2 ** ((note - 69) / 12));
-    if (label.includes('♯') || previousRow - row < 12) continue;
-    previousRow = row;
-    context.fillStyle = '#292935';
-    context.fillRect(left, row, right - left, 1);
-    context.fillStyle = '#a3a2b7';
-    context.fillText(label, left - 11, row);
+  const voiceNote = (index) => {
+    const target = targets[index];
+    const cents = comparePitch(samples[index]?.hz, target);
+    return cents === null ? null : Math.round(toNote(target) + cents / 100);
+  };
+  const playing = duration ? notesAtPlayhead(time, targets, voiceNote) : { reference: null, voice: null };
+  const matched = playing.reference !== null && playing.reference === playing.voice;
+  const litColor = (note) => matched && note === playing.reference ? '#8dffec'
+    : note === playing.voice ? '#64dfc1' : '#beb0ff';
+  const noteScale = noteScaleLayout({ low, high, top, bottom, lit: [playing.reference, playing.voice].filter((note) => note !== null) });
+  const semitone = (bottom - top) / (high - low);
+  for (const { note, lit } of noteScale.labels) {
+    if (!lit) continue;
+    context.globalAlpha = 0.09;
+    context.fillStyle = litColor(note);
+    context.fillRect(left, y(note) - semitone / 2, right - left, semitone);
+    context.globalAlpha = 1;
   }
+  context.fillStyle = '#292935';
+  for (const row of noteScale.gridRows) context.fillRect(left, Math.round(row), right - left, 1);
+  const bandLeft = 4;
+  const bandRight = left - 6;
+  noteScale.bands.forEach((band, index) => {
+    context.fillStyle = index % 2 ? '#1d1c29' : '#181822';
+    context.beginPath();
+    context.roundRect(bandLeft, band.top + 1, bandRight - bandLeft, Math.max(0, band.bottom - band.top - 2), 6);
+    context.fill();
+    if (!band.numbered) return;
+    context.textAlign = 'center';
+    context.font = '650 10px "DM Sans Variable", system-ui';
+    context.fillStyle = '#7b7a92';
+    context.fillText(String(band.octave), bandLeft + 9, (band.top + band.bottom) / 2);
+  });
+  const letterRight = bandRight - 6;
+  context.textAlign = 'right';
+  for (const { note, row, text, lit } of noteScale.labels) {
+    context.font = `${lit ? 700 : 500} 11px "DM Sans Variable", system-ui`;
+    if (lit) {
+      const color = litColor(note);
+      const pillWidth = Math.max(22, context.measureText(text).width + 12);
+      context.globalAlpha = 0.22;
+      context.fillStyle = color;
+      context.beginPath();
+      context.roundRect(bandRight - pillWidth - 1, row - 8, pillWidth, 16, 8);
+      context.fill();
+      context.globalAlpha = 1;
+      context.fillStyle = color;
+    } else context.fillStyle = pitchClass(note) === 0 ? '#d3d2e2' : '#a3a2b7';
+    context.fillText(text, letterRight, row);
+  }
+  context.font = '500 11px "DM Sans Variable", system-ui';
   const divisions = windowLength === 5 ? 5 : compact ? 4 : 6;
   context.textAlign = 'center';
   for (let index = 0; index <= divisions; index++) {
@@ -151,11 +251,6 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     return segments;
   }
   const referenceTrails = drawWave('#beb0ff', (index) => targets[index] ? toNote(targets[index]) : null);
-  const voiceNote = (index) => {
-    const target = targets[index];
-    const cents = comparePitch(samples[index]?.hz, target);
-    return cents === null ? null : Math.round(toNote(target) + cents / 100);
-  };
   const voiceTrails = drawWave('#64dfc1', voiceNote);
   context.save();
   context.beginPath();
