@@ -126,6 +126,19 @@ export function pitchRange(targets) {
   return [Math.floor(Math.min(low - 2, center - 5)), Math.ceil(Math.max(high + 2, center + 5))];
 }
 
+// The pitch range is refit to the notes in each window, so it shifts as notes
+// enter and leave. Easing toward the fit keeps the whole scale from jumping.
+const RANGE_EASE_SECONDS = 0.25;
+export function easeRange(previous, [low, high], elapsedSeconds) {
+  if (!previous) return { low, high };
+  const amount = 1 - Math.exp(-Math.max(0, elapsedSeconds) / RANGE_EASE_SECONDS);
+  return {
+    low: previous.low + (low - previous.low) * amount,
+    high: previous.high + (high - previous.high) * amount,
+  };
+}
+const rangeEases = new WeakMap();
+
 // Each canvas tracks its own sparks between frames.
 const hitEffects = new WeakMap();
 const hitEffectsFor = (canvas) => {
@@ -197,7 +210,13 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   const firstFrame = Math.max(0, Math.floor(windowStart / FRAME_SECONDS));
   const lastFrame = Math.min(targets.length, Math.ceil(windowEnd / FRAME_SECONDS));
   const visibleTargets = targets.slice(firstFrame, lastFrame);
-  const [low, high] = visibleTargets.some(Boolean) ? pitchRange(visibleTargets) : range;
+  const fit = visibleTargets.some(Boolean) ? pitchRange(visibleTargets) : range;
+  // No song (or a new one loading): start the range over instead of easing from the last.
+  if (!duration) rangeEases.delete(canvas);
+  const previousRange = rangeEases.get(canvas);
+  const eased = easeRange(previousRange, fit, previousRange ? (now - previousRange.now) / 1000 : 0);
+  const { low, high } = eased;
+  rangeEases.set(canvas, { ...eased, now });
   const left = TIMELINE_PLOT_LEFT;
   const right = width - TIMELINE_PLOT_RIGHT_INSET;
   const compact = width < 460;
@@ -378,7 +397,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     }
   }
   if (duration) {
-    const head = Math.round(x(time));
+    const head = x(time);
     const beam = context.createLinearGradient(head - 14, 0, head + 14, 0);
     beam.addColorStop(0, 'rgba(247, 246, 252, 0)');
     beam.addColorStop(0.5, 'rgba(247, 246, 252, .13)');

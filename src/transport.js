@@ -2,6 +2,22 @@ const MAX_DURATION_DIFFERENCE = 0.25
 const DRIFT_CORRECTION_THRESHOLD = 0.08
 const DRIFT_CORRECTION_INTERVAL = 500
 const HAVE_CURRENT_DATA = 2
+// The audio element reports its position in coarse steps. Between reports the
+// displayed playhead advances with frame time and eases toward the audio clock;
+// a gap this large is a seek or stall, so it snaps instead.
+const CLOCK_SNAP_SECONDS = 0.1
+const CLOCK_CORRECTION = 0.15
+
+// Pure helper: next displayed time given the previous { time, timestamp }
+// (or null after a seek), the audio clock reading, and the frame timestamp.
+export function followClock(previous, audioTime, timestamp, rate = 1) {
+  if (!previous) return { time: audioTime, timestamp }
+  const elapsed = Math.max(0, (timestamp - previous.timestamp) / 1000)
+  const predicted = previous.time + elapsed * rate
+  const error = audioTime - predicted
+  const time = Math.abs(error) > CLOCK_SNAP_SECONDS ? audioTime : predicted + error * CLOCK_CORRECTION
+  return { time, timestamp }
+}
 
 function loadTrack(audio, url, label, signal) {
   return new Promise((resolve, reject) => {
@@ -53,6 +69,7 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
   let playing = false
   let pendingPlay = null
   let animationFrame = 0
+  let clock = null
   let lastCorrection = -Infinity
   const rateMeasurements = new Map()
 
@@ -67,6 +84,7 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
   function pause() {
     playing = false
     pendingPlay = null
+    clock = null
     cancelAnimationFrame(animationFrame)
     animationFrame = 0
     for (const track of activeTracks()) track.pause()
@@ -120,6 +138,7 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
     for (const track of activeTracks()) {
       track.currentTime = Math.min(nextPosition, track.duration)
     }
+    clock = null
     onTick(nextPosition)
     if (playing && !pendingPlay && activeTracks().some((track) => (
       track.paused && nextPosition < track.duration
@@ -251,7 +270,8 @@ export function createTransport(mainAudio, leadAudio, { onTick, onRepetition, on
         repeat(time)
       } else {
         measureDrift(time, timestamp)
-        onTick(time)
+        clock = followClock(clock, time, timestamp, rate)
+        onTick(clock.time)
       }
     }
     if (playing && !pendingPlay && !animationFrame) animationFrame = requestAnimationFrame(update)
