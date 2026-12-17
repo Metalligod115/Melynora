@@ -203,9 +203,14 @@ export default function YoutubeImport({ onImport }) {
           <button className="button primary" disabled={busy || !query.trim()}><Search />Search</button>
         </form>
         <label className="youtube-isolate">
-          <input type="checkbox" checked={isolate} disabled={busy} onChange={event => setIsolate(event.target.checked)} />
+          <input type="checkbox" aria-describedby="youtube-isolate-note" checked={isolate} disabled={busy} onChange={event => setIsolate(event.target.checked)} />
           Isolate vocals from imported song?
         </label>
+        <p className="youtube-isolate-note" id="youtube-isolate-note">
+          The song plays as the singer’s voice only, without the music, so your pitch can be scored.
+          Isolation runs on the server and adds about 30 seconds to a 4-minute song with a GPU, or around 15 minutes without one.
+          Results may be off for heavily processed or synth-like vocals.
+        </p>
         <p className="youtube-hint">Use videos you own or have permission to download. Up to 15 minutes and 100 MB.</p>
         <p className="youtube-status" role="status">{status}</p>
         {results.length > 0 && !busy && (
