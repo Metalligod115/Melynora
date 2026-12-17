@@ -1,49 +1,246 @@
 # Melynora
 
-Melynora is a local desktop web app for practicing a melody and trying scored sing-along. The built-in demo uses an original 25-second melody with known pitches and separate lead and backing tracks.
+Melynora is a local desktop web app for practicing a melody and trying scored sing-along. It shows your pitch in real time against a reference melody, lets you loop and slow down tricky sections, and scores full sing-along runs.
 
-## Windows test build
+The built-in demo uses an original 25-second melody with known pitches and separate lead and backing tracks.
 
-Double-click `release\Melynora.exe` on 64-bit Windows with the Microsoft Edge WebView2 Runtime installed. Melynora opens in its own window. Closing the window stops the local server. The first launch extracts the app to `%LOCALAPPDATA%\Melynora`. The desktop app stores scores and history separately from your browser. It normally uses loopback port 4174. If that port is busy, the session uses a temporary port with separate storage.
+## Contents
 
-To rebuild, run `npm install` and `npm run build:exe` on Windows with x64 Node.js and the .NET Framework 4.8 compiler. The build downloads the WebView2 SDK from NuGet and verifies its checksum. The EXE includes Node.js, FFmpeg and, if present in the project root at build time, `yt-dlp.exe`. PSARC import and word syncing still require the external tools described below. Run `.\release\Melynora.exe --smoke-test` to check the practice screen and audio APIs in a hidden window.
+- [Quick start](#quick-start)
+- [Using Melynora](#using-melynora)
+- [Optional tools](#optional-tools)
+- [Environment variables](#environment-variables)
+- [Privacy and sessions](#privacy-and-sessions)
+- [Invited testing](#invited-testing)
+- [Private-test validation](#private-test-validation)
 
-## Run locally
+## Quick start
 
-Use Node.js 20.19 or newer in the 20.x series, or Node.js 22.12 or newer. Run `npm install` to install the React and Vite dependencies.
+### Windows app
 
-- `npm run dev` starts Vite with Fast Refresh at [localhost:5173](http://127.0.0.1:5173).
-- `npm run build` builds the app to `dist/`. Then `npm start` serves that build at [localhost:4173](http://127.0.0.1:4173).
-- `npm test` runs the automated tests, including a Vite build for the server integration tests.
+1. Install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if it isn't already installed (64-bit Windows only).
+2. Double-click `release\Melynora.exe`.
 
-Use desktop Chrome or Edge. In PowerShell, substitute `npm.cmd` for `npm` if script execution is disabled.
+Melynora opens in its own window, and closing the window stops the local server.
 
-Choose **Start practicing** to play the demo and follow the notes. In **Practice**, you can repeat a section or slow down playback. Use the plus and minus buttons or scroll over the timeline to zoom. The demo waits until you start playback to request microphone access. Loading another song or selecting **Sing-along** also enables the microphone. If you turn it off or deny permission, it stays off for the rest of the page session until you use the **Microphone** switch. In **Sing-along**, sing or hum a steady note to pass the input check. Headphones help isolate your voice from playback.
+- **First launch:** the app extracts itself to `%LOCALAPPDATA%\Melynora`.
+- **Storage:** scores and history are stored separately from your browser.
+- **Port:** the app normally uses loopback port 4174. If that port is busy, the session uses a temporary port with separate storage.
 
-For your own audio, use **Upload audio**. Full mixes support listening and loop practice. For pitch feedback, supply an isolated lead vocal, either on its own or paired with accompaniment exported from the same start and end points. The app rejects paired files whose durations differ by more than 250 ms.
+### Run from source
 
-Choose **Rocksmith PSARC** under **Upload audio** to import a single-song Rocksmith 2014 archive with a vocal chart. The local server separates the vocals from the song mix with the BS-RoFormer model (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`) through [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) and uses the chart's timestamps to highlight the lyrics during playback. The first import downloads the model (about 640 MB) to `~/.cache/melynora/audio-separator-models`; set `SEPARATOR_MODEL_DIR` to store it elsewhere. On CPU, separation can take several minutes per song.
+Requirements:
 
-For PSARC import, install the Python packages with `python -m pip install rsrtools "audio-separator[cpu]" soundfile`. With a CUDA GPU, install `audio-separator[gpu]` instead for much faster separation. audio-separator uses FFmpeg from the ffmpeg-static package installed by npm install, or the executable set in `FFMPEG_PATH`. Install [vgmstream-cli](https://github.com/vgmstream/vgmstream/releases) on the server's PATH or set `VGMSTREAM_PATH` to its absolute path. On Windows, the server also checks `%LOCALAPPDATA%\Programs\vgmstream`. Set `PYTHON_PATH` if the packages are installed under a different Python executable.
+- Node.js 20.19+ (20.x series) or 22.12+.
+- Desktop Chrome or Edge.
 
-The server also supports MP3 export through `POST /api/youtube` with `{"url":"https://youtu.be/aqz-KE-bpKQ","format":"mp3"}`. It returns a 192 kbps stereo MP3. Conversion runs on the Melynora server using FFmpeg from the ffmpeg-static package installed by npm install. To use a separate FFmpeg installation, set FFMPEG_PATH to the absolute path of the executable. Both actions require yt-dlp and share the limits below. Only download recordings you have permission to save.
+```sh
+npm install
+npm run dev
+```
 
-Choose **Search YouTube** next to **Upload audio**, enter a song or artist name, and select **Search**. Select a video from the results to start practice. Before you search, the dialog lists your recent imports next to **Recommended vocal warmups**: warm-up videos from the [Jacobs Vocal Academy](https://www.youtube.com/@Jacobsvocalacademy/videos) channel, which the server lists with yt-dlp and caches for 12 hours. The server extracts the video's audio with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and returns it to the browser, which loads it like an uploaded lead recording so its pitch appears on the timeline. Videos up to 15 minutes / 100 MB are accepted. Only import videos you own or have permission to use. yt-dlp must be available to the server: download the latest standalone [yt-dlp.exe](https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe) (Windows) or binary and either place it next to `youtube-import.js` in the repo root (auto-detected, gitignored) or set `YTDLP_PATH` to it before starting the server — the standalone build stays current, which matters because YouTube changes frequently and older/pip builds often stop working. `pip install -U yt-dlp` also works if the server can find a recent `yt-dlp` on its PATH (or via `python -m yt_dlp`). Both `npm start` and `npm run dev` serve the endpoint (Vite dev has it built in). Without yt-dlp the box reports that clearly instead of failing silently. If the box says the server answered 405, you are talking to an old server process: restart it on the latest code. Age-restricted videos need a signed-in browser session: set `YTDLP_COOKIES_FROM_BROWSER` (for example `chrome`, `edge`, or `firefox`) in the server's environment before starting it, and the import will use that browser's cookies. It is off by default because it reads the browser's cookie store. When an import fails, the box now shows yt-dlp's own error (unavailable, age-restricted, no downloadable formats, …) instead of a generic message. Lyrics are never attached automatically. On the practice page, click **Find lyrics** to search LRCLIB and Genius using the song's file name (or video title), then pick the result that matches the recording. Timed results show under the timeline right away. Plain-text results are spread evenly over the song until you click **Sync words**, which times them to the audio with local Whisper transcription (`transcribe.py`, needs `pip install faster-whisper`; first use downloads the `tiny.en` model, set `WHISPER_MODEL=base.en` for better accuracy, `PYTHON_PATH` to choose the Python executable). Transcription is best-effort and only runs when you ask for it.
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts Vite with Fast Refresh at [localhost:5173](http://127.0.0.1:5173). |
+| `npm run build` | Builds the app to `dist/`. |
+| `npm start` | Serves the build at [localhost:4173](http://127.0.0.1:4173). |
+| `npm test` | Runs the automated tests, including a Vite build for the server integration tests. |
+| `npm run build:exe` | Builds the Windows app (see below). |
 
-The app and its import endpoints run on loopback. The browser processes practice audio and microphone input locally. **End session**, closing the tab, or 30 minutes without user interaction releases the active audio and microphone. A suspended tab checks the deadline when it resumes. Score history and target flags stay in the browser until deleted or cleared.
+In PowerShell, use `npm.cmd` instead of `npm` if script execution is disabled.
 
-For an invited test, run `npm run build`, set `MELYNORA_TEST_PASSWORD` to a randomly generated shared password, and run `npm start`. The browser prompts for username `tester` and that password. The server binds to loopback. Remote use requires an HTTPS proxy or tunnel on the same host, since HTTP Basic authentication relies on HTTPS for transport security. [MDN HTTP authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication)
+### Build the Windows app
+
+Run `npm install` and `npm run build:exe` on Windows. The build needs:
+
+- x64 Node.js.
+- The .NET Framework 4.8 compiler.
+
+The build downloads the WebView2 SDK from NuGet and verifies its checksum.
+
+- **Bundled:** the EXE includes Node.js, FFmpeg, and `yt-dlp.exe` if that file is in the project root at build time.
+- **Not bundled:** PSARC import and word syncing still need the [optional tools](#optional-tools).
+
+To check the practice screen and audio APIs in a hidden window, run:
+
+```powershell
+.\release\Melynora.exe --smoke-test
+```
+
+## Using Melynora
+
+### Practice
+
+Choose **Start practicing** to play the demo and follow the notes.
+
+The bar above the pitch timeline holds:
+
+- **Practice / Sing-along:** switches modes.
+- **Mic:** turns the microphone on or off.
+- **Speed:** plays at 1×, 0.85× or 0.7×.
+- **Loop:** repeats a section. With Loop on, drag across the timeline to choose it.
+- **Zoom:** use the plus and minus buttons, or scroll over the timeline.
+- **Fullscreen practice:** shows only the player.
+- **Session settings:** microphone input, loop times, reference volume, and validation tools.
+
+### Microphone
+
+- The demo waits until you start playback to request microphone access.
+- Loading another song or choosing **Sing-along** also enables the microphone.
+- If you turn the mic off or deny permission, it stays off for the rest of the page session until you turn it back on with the **Mic** button.
+- Headphones help keep playback out of the mic.
+
+### Sing-along
+
+In **Sing-along**, sing or hum a steady note to pass the mic check, then sing the whole song for a pitch score. Scores are saved in **Score history**.
+
+### Your own audio
+
+Use **Upload audio**:
+
+| Source | What you get |
+| --- | --- |
+| Full song mix | Listening and loop practice only. |
+| Isolated lead vocal | Pitch feedback and scoring. |
+| Backing track + lead vocal | Pitch feedback with accompaniment. Both files must be exported from the same start and end points. The app rejects pairs whose durations differ by more than 250 ms. |
+| Rocksmith PSARC | Isolated vocals and synced lyrics from a Rocksmith 2014 archive. See [PSARC import](#psarc-import). |
+
+### YouTube
+
+1. Choose **Search YouTube** next to **Upload audio**.
+2. Enter a song or artist name and select **Search**.
+3. Select a video to start practice.
+
+The server extracts the audio with yt-dlp, and the browser loads it like an uploaded lead recording so its pitch appears on the timeline.
+
+- **Recent imports and warmups:** before you search, the dialog lists your recent imports and **Recommended vocal warmups**. The warmups come from the [Jacobs Vocal Academy](https://www.youtube.com/@Jacobsvocalacademy/videos) channel and are cached for 12 hours.
+- **Limits:** videos up to 15 minutes / 100 MB.
+- **Permission:** only import videos you own or have permission to use.
+
+This feature needs [yt-dlp](#yt-dlp).
+
+### Lyrics
+
+Lyrics are never attached automatically. To add them:
+
+1. Click **Find lyrics** on the practice page. It searches LRCLIB and Genius using the song's file name or video title.
+2. Pick the result that matches the recording.
+
+What happens next depends on the result:
+
+- **Timed results** show under the timeline right away.
+- **Plain-text results** are spread evenly over the song until you click **Sync words**. That times them to the audio with local Whisper transcription (see [Word syncing](#word-syncing)). Transcription is best-effort and only runs when you ask for it.
+
+## Optional tools
+
+### yt-dlp
+
+YouTube search, import and MP3 export need [yt-dlp](https://github.com/yt-dlp/yt-dlp). The standalone build is recommended. YouTube changes often, and older or pip builds frequently stop working.
+
+1. Download the latest standalone [yt-dlp.exe](https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe) (Windows) or binary.
+2. Either place it in the repo root next to `youtube-import.js` (auto-detected and gitignored), or set `YTDLP_PATH` to its path.
+
+`pip install -U yt-dlp` also works if the server can find a recent `yt-dlp` on its PATH or through `python -m yt_dlp`.
+
+Both `npm start` and `npm run dev` serve the YouTube endpoints.
+
+**Troubleshooting:**
+
+- **yt-dlp missing:** the dialog says so instead of failing silently.
+- **Import fails:** the dialog shows yt-dlp's own error, such as unavailable, age-restricted, or no downloadable formats.
+- **"Server answered 405":** an old server process is still running. Restart it on the latest code.
+- **Age-restricted videos:** set `YTDLP_COOKIES_FROM_BROWSER` (for example `chrome`, `edge` or `firefox`) before starting the server. It's off by default because it reads that browser's cookie store.
+
+**MP3 export:** `POST /api/youtube` with `{"url":"https://youtu.be/aqz-KE-bpKQ","format":"mp3"}` returns a 192 kbps stereo MP3. It's converted on the server with FFmpeg and shares the limits above. Only download recordings you have permission to save.
+
+### PSARC import
+
+Choose **Rocksmith PSARC** under **Upload audio** to import a single-song Rocksmith 2014 archive with a vocal chart.
+
+The server separates the vocals from the song mix with the BS-RoFormer model (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`) through [audio-separator](https://github.com/nomadkaraoke/python-audio-separator). It uses the chart's timestamps to highlight the lyrics during playback.
+
+Setup:
+
+1. Install the Python packages:
+   ```sh
+   python -m pip install rsrtools "audio-separator[cpu]" soundfile
+   ```
+   With a CUDA GPU, install `audio-separator[gpu]` instead for much faster separation.
+2. Install [vgmstream-cli](https://github.com/vgmstream/vgmstream/releases). Put it on the server's PATH or set `VGMSTREAM_PATH` to it. On Windows, the server also checks `%LOCALAPPDATA%\Programs\vgmstream`.
+
+What to expect:
+
+- **Model download:** the first import downloads the model (about 640 MB) to `~/.cache/melynora/audio-separator-models`.
+- **Speed:** on CPU, separation can take several minutes per song.
+
+### Word syncing
+
+**Sync words** uses `transcribe.py`, which needs `pip install faster-whisper`.
+
+- **Model download:** the first use downloads the `tiny.en` model.
+- **Accuracy:** set `WHISPER_MODEL=base.en` for better results.
+
+### FFmpeg
+
+FFmpeg comes from the `ffmpeg-static` package installed by `npm install`. Set `FFMPEG_PATH` to use a different installation.
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `YTDLP_PATH` | Path to the yt-dlp executable. |
+| `YTDLP_COOKIES_FROM_BROWSER` | Browser whose cookies yt-dlp uses for age-restricted videos (`chrome`, `edge`, `firefox`). |
+| `FFMPEG_PATH` | Absolute path to an FFmpeg executable. |
+| `PYTHON_PATH` | Python executable for PSARC import and word syncing. |
+| `VGMSTREAM_PATH` | Absolute path to `vgmstream-cli`. |
+| `SEPARATOR_MODEL_DIR` | Where to store the vocal separation model. |
+| `WHISPER_MODEL` | Whisper model for word syncing (default `tiny.en`). |
+| `MELYNORA_TEST_PASSWORD` | Enables the shared-password gate for invited tests. |
+
+## Privacy and sessions
+
+The app and its import endpoints run on loopback, and the browser processes practice audio and microphone input locally.
+
+Active audio and the microphone are released when any of these happens:
+
+- You choose **End session**.
+- You close the tab.
+- 30 minutes pass without interaction. A suspended tab checks this deadline when it resumes.
+
+Score history and target flags stay in the browser until you delete or clear them.
+
+## Invited testing
+
+1. Run `npm run build`.
+2. Set `MELYNORA_TEST_PASSWORD` to a randomly generated shared password.
+3. Run `npm start`.
+
+The browser prompts for username `tester` and that password.
+
+The server binds to loopback. Remote use requires an HTTPS proxy or tunnel on the same host, because HTTP Basic authentication relies on HTTPS for transport security ([MDN: HTTP authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication)).
 
 ## Private-test validation
 
-**Validation tools** (Session settings → Advanced) exports a JSON report with preparation timings, the known-pitch demo comparison, playback drift and loop overshoot, the latest feedback summary, and saved target flags. It contains no microphone recordings or uploaded audio. Export before ending a session.
+**Validation tools** (Session settings → Advanced) exports a JSON report. It includes:
 
-Windows validation so far:
+- Preparation timings.
+- The known-pitch demo comparison.
+- Playback drift and loop overshoot.
+- The latest feedback summary.
+- Saved target flags.
 
-- Chrome and Edge both scored a synthetic A3 reference with simulated microphone input at 100/100. The demo recovered all 252 stable reference frames within 0.48 cents of their known pitches. Synthetic overlapping voices produced false targets even when the detector reported high confidence. Use an isolated lead when evaluating the current extractor.
-- Browser-rendered 330 Hz and 440 Hz stems stayed within 0.29 cents at all three speeds in Chrome and Edge. Across those short synthetic loop trials, the largest measured stem clock drift was 8.49 ms and the largest loop overshoot was 6.53 ms. Physical latency and audible artifacts still need testing.
-- The host candidate's Ryzen 7 7800X3D took 0.55–0.59 seconds to extract pitch from 15 minutes of synthetic mono PCM already sampled at 12 kHz, with a process peak of about 105 MiB in this run. Browser decoding and stem separation were outside that benchmark.
-- Both browsers passed cancellation, failure, inactivity, and reload cleanup checks. Both also completed sessions with the local shared-password gate enabled. Invited remote access and macOS still need testing.
+It contains no microphone recordings or uploaded audio. Export before ending a session.
+
+### Windows results so far
+
+- **Scoring:** Chrome and Edge both scored a synthetic A3 reference with simulated microphone input at 100/100.
+- **Demo extraction:** the demo recovered all 252 stable reference frames within 0.48 cents of their known pitches.
+- **Overlapping voices:** synthetic overlapping voices produced false targets even when the detector reported high confidence. Use an isolated lead when evaluating the current extractor.
+- **Speed and loops:** browser-rendered 330 Hz and 440 Hz stems stayed within 0.29 cents at all three speeds in Chrome and Edge. Across those short synthetic loop trials, the largest stem clock drift was 8.49 ms and the largest loop overshoot was 6.53 ms. Physical latency and audible artifacts still need testing.
+- **Performance:** on a Ryzen 7 7800X3D, extracting pitch from 15 minutes of synthetic mono PCM (already sampled at 12 kHz) took 0.55–0.59 seconds, with a process peak of about 105 MiB. Browser decoding and stem separation were outside that benchmark.
+- **Cleanup and access:** both browsers passed cancellation, failure, inactivity and reload cleanup checks, and completed sessions with the local shared-password gate enabled. Invited remote access and macOS still need testing.
+
+### Open validation issues
 
 | Issue | What to validate |
 | --- | --- |
