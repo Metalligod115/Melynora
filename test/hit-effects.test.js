@@ -23,110 +23,107 @@ function player({ reducedMotion = false } = {}) {
     for (let index = 0; index < frames; index++) step(options);
     return effects;
   };
-  return { effects, step, run, seek: (to) => { time = to; }, get now() { return now; } };
+  const frame = () => effects.frame(now);
+  const freshSparks = () => frame().sparks.filter(({ alpha }) => alpha === 1);
+  return { effects, step, run, frame, freshSparks, seek: (to) => { time = to; } };
 }
 
-test('a new hit spawns exactly one burst, and holding it spawns no more', () => {
-  const session = player();
-  const { effects, step, run } = session;
+test('a hit starts a spray and keeps emitting sparks for the entire hold', () => {
+  const { effects, step, run, frame, freshSparks } = player();
   run(5);
-  equal(effects.bursts, 0);
+  equal(frame().sparks.length, 0);
   step({ matched: true });
-  equal(effects.bursts, 1);
+  equal(freshSparks().length, HIT_EFFECTS.initialSparks);
   ok(effects.holding);
-  run(20, { matched: true }); // ~330ms of holding, still within the burst's life
-  equal(effects.bursts, 1);
-  const { rings, sparks, glow } = effects.frame(session.now);
-  ok(Array.isArray(rings) && Array.isArray(sparks));
-  ok(glow);
+  equal(frame().glow.note, 60);
+  step({ matched: true });
+  ok(frame().sparks.some(({ dx, dy, tailX, tailY }) => Math.hypot(dx - tailX, dy - tailY) > 0));
+  // Well beyond the first sparks' lifespan, the spray should still be visible
+  // on every frame, with fresh sparks still appearing.
+  let emitted = 0;
+  for (let index = 0; index < 180; index++) {
+    step({ matched: true });
+    ok(frame().sparks.length > 0);
+    if (index >= 120) emitted += freshSparks().length;
+  }
+  ok(emitted > HIT_EFFECTS.initialSparks);
 });
 
-test('a flicker within the debounce gap does not burst again', () => {
-  const { effects, step, run } = player();
+test('a brief dropout resumes the ongoing spray without replaying the initial spray', () => {
+  const { effects, step, run, freshSparks } = player();
   step({ matched: true });
-  run(40, { matched: true }); // let the first burst expire
-  equal(effects.bursts, 0);
   run(3, { matched: false }); // a 50ms dropout
   step({ matched: true });
-  equal(effects.bursts, 0);
+  equal(freshSparks().length, HIT_EFFECTS.holdSparks);
   ok(effects.holding);
 });
 
-test('matching again after a real gap, or on a different note, bursts', () => {
-  const { effects, step, run } = player();
+test('a match after a real gap or a change of note starts a fresh spray', () => {
+  const { step, run, freshSparks } = player();
   step({ matched: true });
-  run(40, { matched: true });
   run(Math.ceil(HIT_EFFECTS.rematchGapMs / FRAME_MS) + 1, { matched: false });
   step({ matched: true });
-  equal(effects.bursts, 1);
-
-  run(40, { matched: true });
-  run(2, { matched: false }); // a short gap, but the melody moved on
+  equal(freshSparks().length, HIT_EFFECTS.initialSparks);
   step({ matched: true, note: 62 });
-  equal(effects.bursts, 1);
-  run(40, { matched: true, note: 62 });
-  step({ matched: true, note: 64 }); // legato into the next note, matched throughout
-  equal(effects.bursts, 1);
+  equal(freshSparks().length, HIT_EFFECTS.initialSparks);
+  ok(freshSparks().every(({ note }) => note === 62));
 });
 
-test('bursts expire after their lifetime and the glow fades out', () => {
-  const { effects, step, run } = player();
+test('releasing the note stops emission and the remaining sparks fade out', () => {
+  const { effects, step, run, frame, freshSparks } = player();
   step({ matched: true });
-  run(10, { matched: true });
+  run(60, { matched: true });
+  step({ matched: false });
+  equal(freshSparks().length, 0);
+  equal(frame().glow, null);
   ok(effects.alive);
-  run(Math.ceil(HIT_EFFECTS.ringMs / FRAME_MS), { matched: false });
-  equal(effects.bursts, 0);
-  equal(effects.frame(0).rings.length, 0);
   run(Math.ceil(Math.max(...HIT_EFFECTS.sparkMs) / FRAME_MS), { matched: false });
   equal(effects.alive, false);
-  deepEqual(effects.frame(0), { rings: [], sparks: [], glow: null, flash: 0 });
+  deepEqual(frame(), { sparks: [], glow: null });
 });
 
-test('no bursts while paused or when song time does not advance', () => {
+test('no new sparks while paused or when song time does not advance', () => {
   const paused = player();
-  paused.run(3, { playing: false });
+  paused.step({ matched: true });
   paused.run(5, { matched: true, playing: false });
-  equal(paused.effects.bursts, 0);
+  equal(paused.freshSparks().length, 0);
   equal(paused.effects.holding, false);
 
   const stalled = player();
-  stalled.run(3);
-  stalled.step({ matched: true, advance: false });
-  equal(stalled.effects.bursts, 0);
-  stalled.step({ matched: true }); // playback moves again: now it counts
-  equal(stalled.effects.bursts, 1);
+  stalled.step({ matched: true });
+  stalled.step({ matched: true, note: 62, advance: false });
+  equal(stalled.freshSparks().length, 0);
+  stalled.run(40, { matched: true, advance: false });
+  equal(stalled.frame().sparks.length, 0);
+  stalled.step({ matched: true });
+  equal(stalled.freshSparks().length, HIT_EFFECTS.holdSparks);
 });
 
-test('seeking resets the effects and does not burst on the seek itself', () => {
-  const { effects, step, seek } = player();
+test('seeking clears existing sparks and waits for playback to resume', () => {
+  const { effects, step, seek, frame, freshSparks } = player();
   step({ matched: true });
-  equal(effects.bursts, 1);
+  equal(freshSparks().length, HIT_EFFECTS.initialSparks);
   seek(2); // scrubbed back while still matching
   step({ matched: true });
-  equal(effects.bursts, 0);
   equal(effects.alive, false);
-  step({ matched: true }); // then playback continues from there
-  equal(effects.bursts, 1);
+  step({ matched: true });
+  equal(freshSparks().length, HIT_EFFECTS.initialSparks);
 
   step({ matched: false });
   seek(30); // a jump forward is a seek too
   step({ matched: true });
-  equal(effects.bursts, 0);
+  equal(frame().sparks.length, 0);
 });
 
 test('reduced motion shows only a static highlight, with no particles', () => {
-  const session = player({ reducedMotion: true });
-  const { effects, step, run } = session;
+  const { effects, step, run, frame } = player({ reducedMotion: true });
   step({ matched: true });
-  equal(effects.bursts, 0);
-  const first = effects.frame(session.now);
-  deepEqual([first.rings, first.sparks, first.flash], [[], [], 0]);
+  const first = frame();
+  deepEqual(first.sparks, []);
   ok(first.glow);
-  run(30, { matched: true });
-  const later = effects.frame(session.now);
-  equal(later.sparks.length, 0);
-  deepEqual(later.glow, first.glow); // no pulsing or build-up
+  run(60, { matched: true });
+  deepEqual(frame(), first);
   step({ matched: false });
-  equal(effects.frame(session.now).glow, null);
+  equal(frame().glow, null);
   equal(effects.alive, false);
 });

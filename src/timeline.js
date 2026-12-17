@@ -113,8 +113,7 @@ export function pitchRange(targets) {
   return [Math.floor(Math.min(low - 2, center - 5)), Math.ceil(Math.max(high + 2, center + 5))];
 }
 
-// Hit effects keep state between frames (bursts in flight, how long a note
-// has been held), so each canvas gets its own.
+// Each canvas tracks its own sparks between frames.
 const hitEffects = new WeakMap();
 const hitEffectsFor = (canvas) => {
   if (!hitEffects.has(canvas)) hitEffects.set(canvas, createHitEffects());
@@ -122,8 +121,8 @@ const hitEffectsFor = (canvas) => {
 };
 
 function drawHitEffects(context, effects, now, { head, y, left, top, right, bottom }) {
-  const { rings, sparks, glow, flash } = effects.frame(now);
-  if (!rings.length && !sparks.length && !glow && !flash) return;
+  const { sparks, glow } = effects.frame(now);
+  if (!sparks.length && !glow) return;
   context.save();
   context.beginPath();
   context.rect(left, top, right - left, bottom - top);
@@ -131,11 +130,6 @@ function drawHitEffects(context, effects, now, { head, y, left, top, right, bott
   // Additive blending reads as light: it brightens the lines underneath
   // instead of painting over them.
   context.globalCompositeOperation = 'lighter';
-  if (flash) {
-    context.globalAlpha = 0.45 * flash;
-    context.fillStyle = '#8dffec';
-    context.fillRect(head - 2.5, top, 5, bottom - top);
-  }
   if (glow) {
     const row = y(glow.note);
     const halo = context.createRadialGradient(head, row, 0, head, row, glow.radius);
@@ -146,26 +140,22 @@ function drawHitEffects(context, effects, now, { head, y, left, top, right, bott
     context.fillStyle = halo;
     context.fillRect(head - glow.radius, row - glow.radius, glow.radius * 2, glow.radius * 2);
   }
-  for (const { note, radius, width, alpha, core } of rings) {
+  context.lineCap = 'round';
+  for (const { note, dx, dy, tailX, tailY, size, alpha, color } of sparks) {
     const row = y(note);
-    context.globalAlpha = alpha;
-    context.strokeStyle = '#8dffec';
-    context.lineWidth = width;
+    const sparkX = head + dx;
+    const sparkY = row + dy;
+    context.globalAlpha = alpha * 0.65;
+    context.strokeStyle = color;
+    context.lineWidth = size;
     context.beginPath();
-    context.arc(head, row, radius, 0, Math.PI * 2);
+    context.moveTo(head + tailX, row + tailY);
+    context.lineTo(sparkX, sparkY);
     context.stroke();
-    if (!core) continue;
-    context.globalAlpha = 0.9 * core;
-    context.fillStyle = '#ffffff';
-    context.beginPath();
-    context.arc(head, row, 2 + 4 * core, 0, Math.PI * 2);
-    context.fill();
-  }
-  for (const { note, dx, dy, size, alpha, color } of sparks) {
     context.globalAlpha = alpha;
-    context.fillStyle = color;
+    context.fillStyle = '#f4ffff';
     context.beginPath();
-    context.arc(head + dx, y(note) + dy, size, 0, Math.PI * 2);
+    context.arc(sparkX, sparkY, size, 0, Math.PI * 2);
     context.fill();
   }
   context.restore();

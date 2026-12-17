@@ -207,10 +207,8 @@ export function mountPracticeSession(root, dialogs) {
       duration, time: position, targets: song?.targets ?? [], samples, range: song?.range ?? [53, 69], loop, snippetLength,
       showNoteLabels: $('show-note-labels').checked, isPlaying: playing, reducedMotion: reducedMotion.matches, now: lastPaint,
     });
-    // During playback the transport repaints every frame. Once it stops, hit
-    // effects still in flight (a burst, the glow fading out) need a few more
-    // frames; every paint() cancels the pending one, so this never becomes a
-    // second loop competing with the transport's.
+    // The transport repaints during playback. After it stops, keep drawing
+    // until the last sparks fade. A new paint cancels the pending frame.
     if (animating && !playing) effectsFrame = requestAnimationFrame(paint);
     updateLyrics(position);
   }
