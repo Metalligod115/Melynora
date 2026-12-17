@@ -22,6 +22,7 @@ export function mountPracticeSession(root, dialogs) {
   const mainAudio = $('main-audio');
   const leadAudio = $('lead-audio');
   const canvas = $('timeline');
+  const settings = $('session-settings');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const bindings = new AbortController();
   const { signal } = bindings;
@@ -88,8 +89,10 @@ export function mountPracticeSession(root, dialogs) {
   });
 
   function status(message = '') {
-    $('playback-status').textContent = message;
-    $('playback-status').hidden = !message;
+    for (const id of ['playback-status', 'settings-status']) {
+      $(id).textContent = message;
+      $(id).hidden = !message;
+    }
   }
 
   function hasReference() {
@@ -423,6 +426,7 @@ export function mountPracticeSession(root, dialogs) {
   }
 
   function endSession(message = 'Choose a track to start a new session.') {
+    settings.close();
     releaseSession();
     song = null;
     micOnFirstPlay = false;
@@ -898,8 +902,14 @@ export function mountPracticeSession(root, dialogs) {
     target.addEventListener(event, handler, { ...options, signal });
   }
 
+  function openSettings(focusId) {
+    settings.showModal();
+    $(focusId).focus();
+  }
+
   listen($('open-upload'), 'click', () => dialogs.openUpload());
   listen($('open-history'), 'click', () => dialogs.openHistory());
+  listen($('open-settings'), 'click', () => openSettings(mode));
   listen($('try-demo'), 'click', () => loadDemo());
   listen($('start-practice'), 'click', () => {
     const studio = $('studio');
@@ -908,9 +918,8 @@ export function mountPracticeSession(root, dialogs) {
       studio.focus({ preventScroll: true });
       loadDemo();
     } else if ($('play').disabled) {
-      $('mic').focus({ preventScroll: true });
+      openSettings('mic');
       if (!micController) $('mic').click();
-      $('mic').scrollIntoView({ block: 'center', behavior });
       return;
     } else {
       $('play').focus({ preventScroll: true });
@@ -921,8 +930,16 @@ export function mountPracticeSession(root, dialogs) {
   listen($('end-session'), 'click', () => endSession());
   listen($('practice'), 'click', () => { if (mode !== 'practice') setMode('practice'); });
   listen($('sing'), 'click', () => { if (mode !== 'sing') setMode('sing'); });
-  listen($('result-practice'), 'click', () => { setMode('practice'); $('practice').focus(); });
-  listen($('replay'), 'click', () => { setMode('sing'); $('mic').focus(); });
+  listen($('result-practice'), 'click', () => {
+    setMode('practice');
+    $('open-settings').focus();
+    openSettings('practice');
+  });
+  listen($('replay'), 'click', () => {
+    setMode('sing');
+    $('open-settings').focus();
+    openSettings('mic');
+  });
   listen(canvas, 'pointerdown', startDragSelection);
   listen(canvas, 'pointermove', (event) => { if (dragSelection) updateDraggedLoop(event); });
   listen(canvas, 'pointerup', (event) => finishDragSelection(event, true));

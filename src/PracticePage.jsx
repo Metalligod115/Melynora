@@ -1,7 +1,7 @@
 import {
   AudioLines, AudioWaveform, ChevronDown, Flag, Gauge, Headphones, History, LogOut,
   Mic, MicVocal, Minus, Music2, Pause, Piano, Play, Plus, Repeat2, RotateCcw, Settings2,
-  ShieldCheck, SlidersHorizontal, Upload, Volume2,
+  ShieldCheck, SlidersHorizontal, Upload, Volume2, X,
 } from 'lucide-react';
 import YoutubeImport from './YoutubeImport.jsx';
 import mark from './assets/melynora.svg';
@@ -108,9 +108,14 @@ function Timeline() {
           <span className="reference">Reference</span>
           <span className="voice">Your voice</span>
         </div>
-        <div className="zoom" role="group" aria-label="Timeline zoom">
-          <button type="button" className="icon-button" id="zoom-out" aria-label="Zoom out" title="Zoom out"><Minus /></button>
-          <button type="button" className="icon-button" id="zoom-in" aria-label="Zoom in" title="Zoom in"><Plus /></button>
+        <div className="timeline-tools">
+          <div className="zoom" role="group" aria-label="Timeline zoom">
+            <button type="button" className="icon-button" id="zoom-out" aria-label="Zoom out" title="Zoom out"><Minus /></button>
+            <button type="button" className="icon-button" id="zoom-in" aria-label="Zoom in" title="Zoom in"><Plus /></button>
+          </div>
+          <button className="button secondary" id="open-settings" type="button" aria-haspopup="dialog" aria-controls="session-settings" aria-label="Session settings">
+            <SlidersHorizontal /><span><span className="settings-prefix">Session </span>Settings</span>
+          </button>
         </div>
       </div>
       <p id="pitch-caption" hidden />
@@ -128,14 +133,21 @@ function Timeline() {
         <button type="button" className="button quiet" id="sync-lyrics" hidden>Sync words</button>
         <button type="button" className="button quiet" id="flag" disabled><Flag />Flag target</button>
       </div>
+      <p id="playback-status" className="status" role="status" hidden />
+      <SessionControls />
     </section>
   );
 }
 
 function SessionControls() {
   return (
-    <section className="panel controls" aria-labelledby="mode-title">
-      <h2 id="mode-title"><SlidersHorizontal />Session settings</h2>
+    <dialog id="session-settings" className="controls" aria-labelledby="mode-title">
+      <div className="dialog-heading">
+        <h2 id="mode-title">Session settings</h2>
+        <form method="dialog">
+          <button className="icon-button" type="submit" aria-label="Close session settings"><X /></button>
+        </form>
+      </div>
       <div className="mode-tabs" role="group" aria-label="Session mode">
         <button type="button" id="practice" aria-pressed="true"><Headphones />Practice</button>
         <button type="button" id="sing" aria-pressed="false"><MicVocal />Sing-along</button>
@@ -163,7 +175,7 @@ function SessionControls() {
         <div className="loop-fields" id="loop-fields" hidden>
           <label>Start (sec)<input id="loop-start" type="number" min="0" step="0.1" defaultValue="0" /></label>
           <label>End (sec)<input id="loop-end" type="number" min="0" step="0.1" defaultValue="8" /></label>
-          <p>Drag on the timeline or enter times to set your loop.</p>
+          <p>Enter times here, or close settings and drag on the timeline to set your loop.</p>
         </div>
         <div className="control-heading">
           <label htmlFor="speed"><Gauge />Playback speed</label>
@@ -184,8 +196,8 @@ function SessionControls() {
           <input id="lead-volume" type="range" min="0" max="100" defaultValue="60" disabled />
         </div>
       </div>
-      <p id="playback-status" className="status" role="status" hidden />
-    </section>
+      <p id="settings-status" className="status" role="status" hidden />
+    </dialog>
   );
 }
 
@@ -225,13 +237,10 @@ export default function PracticePage({ onImport }) {
       <main>
         <Hero />
         <div className="container studio" id="studio" tabIndex={-1}>
-          <div className="workspace">
-            <div className="panel player">
-              <CurrentSong onImport={onImport} />
-              <Timeline />
-              <PitchFeedback />
-            </div>
-            <SessionControls />
+          <div className="panel player">
+            <CurrentSong onImport={onImport} />
+            <Timeline />
+            <PitchFeedback />
           </div>
           <SessionResults />
           <div className="session-footer">
