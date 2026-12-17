@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { classifyMicFrame, openMicrophone } from './microphone.js';
+import { classifyMicFrame, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { pitchName } from './scoring.js';
 import { estimateVoiceType, VOICE_TYPES } from './voice-type.js';
 import { findSimilarSingers } from './singer-ranges.js';
@@ -70,6 +70,7 @@ export default function VocalRange({ onStart }) {
     controller.current = active;
     setPhase('connecting');
     setMessage('Requesting microphone access…');
+    const deviceId = document.getElementById('mic-device')?.value || undefined;
     try {
       await openMicrophone((frame) => {
         if (classifyMicFrame(frame) !== 'voiced') {
@@ -84,12 +85,12 @@ export default function VocalRange({ onStart }) {
       }, (error) => {
         if (active.signal.aborted) return;
         stop(); setPhase('ready'); setMessage(error);
-      }, active.signal);
+      }, active.signal, { deviceId });
       if (!active.signal.aborted) { setPhase('low'); setMessage(''); }
     } catch (error) {
       if (active.signal.aborted) return;
       stop(); setPhase('ready');
-      setMessage(error.name === 'NotAllowedError' ? 'Microphone permission was denied. Allow access in your browser and try again.' : error.message);
+      setMessage(microphoneErrorMessage(error, deviceId));
     }
   }
 

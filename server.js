@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { handleYoutubeImport, handleYoutubeLyrics } from './youtube-import.js';
+import { handleLyricsSync, handleYoutubeImport, handleYoutubeLyrics } from './youtube-import.js';
 
 const port = Number(process.env.PORT ?? 4173);
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
@@ -32,12 +32,14 @@ const server = createServer(async (request, response) => {
     }
   }
   const path = request.url?.split('?')[0];
-  if (path === '/api/youtube' || path === '/api/youtube/lyrics') {
+  if (path === '/api/youtube' || path === '/api/youtube/lyrics' || path === '/api/lyrics/sync') {
     if (request.method !== 'POST') {
-      response.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: `POST a YouTube URL to ${path}.` }));
+      response.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: `POST to ${path}.` }));
       return;
     }
-    await (path === '/api/youtube/lyrics' ? handleYoutubeLyrics(request, response) : handleYoutubeImport(request, response));
+    if (path === '/api/lyrics/sync') await handleLyricsSync(request, response);
+    else if (path === '/api/youtube/lyrics') await handleYoutubeLyrics(request, response);
+    else await handleYoutubeImport(request, response);
     return;
   }
   const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css)$/.test(path) && path.slice(1);

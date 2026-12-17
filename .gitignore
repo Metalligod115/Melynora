@@ -2,3 +2,4 @@
 /dist/
 /yt-dlp.exe
 /yt-dlp
+/__pycache__/

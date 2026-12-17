@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 // YouTube audio import shared by server.js (production) and vite.config.js
@@ -125,8 +126,11 @@ export function ytDlpErrorDetail(error) {
   return last.replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(0, 240);
 }
 
+const NON_LYRIC_CUE = /^\[(?:music|applause|laughter|cheering|instrumental)\]$/i;
+
 function parseVttTime(value) {
-  const match = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})\.(\d{1,3})$/.exec(value.trim());
+  const token = String(value ?? '').trim().split(/\s+/)[0];
+  const match = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})\.(\d{1,3})$/.exec(token);
   if (!match) return null;
   const [, hours, minutes, seconds, fraction] = match;
   return Number(hours || 0) * 3600 + Number(minutes) * 60 + Number(seconds) + Number(`0.${fraction}`);
@@ -144,9 +148,72 @@ function cleanVttText(text) {
     .trim();
 }
 
+function decodeEntities(text) {
+  return String(text ?? '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"');
+}
+
+function distributeTimedWords(tokens, start, end, words, joinPrev = false) {
+  if (!tokens.length) return;
+  const weights = tokens.map((token) => Math.max(1, token.length));
+  const total = weights.reduce((sum, n) => sum + n, 0);
+  const span = Math.max(0.05 * tokens.length, end - start);
+  let cursor = start;
+  tokens.forEach((token, index) => {
+    const dur = span * (weights[index] / total);
+    const wStart = cursor;
+    const wEnd = Math.max(wStart + 0.04, cursor + dur);
+    cursor += dur;
+    if (index === 0 && joinPrev && words.length) {
+      words[words.length - 1].text += token;
+      words[words.length - 1].end = Math.max(words[words.length - 1].end, wEnd);
+    } else {
+      words.push({ start: wStart, end: wEnd, text: token });
+    }
+  });
+}
+
+function parseInlineTimedWords(rawText, cueStart, cueEnd, tagRegex, parseTagTime) {
+  const matches = [...rawText.matchAll(tagRegex)];
+  if (!matches.length) return null;
+  const spans = [];
+  let cursor = 0;
+  let spanStart = cueStart;
+  for (const match of matches) {
+    const tagTime = parseTagTime(match);
+    const chunk = decodeEntities(rawText.slice(cursor, match.index).replace(/<[^>]+>/g, ''));
+    if (tagTime !== null) {
+      spans.push({ start: spanStart, end: Math.max(spanStart + 0.04, tagTime), raw: chunk });
+      spanStart = tagTime;
+    }
+    cursor = match.index + match[0].length;
+  }
+  const tail = decodeEntities(rawText.slice(cursor).replace(/<[^>]+>/g, ''));
+  spans.push({ start: spanStart, end: Math.max(spanStart + 0.08, cueEnd), raw: tail });
+
+  const words = [];
+  let prevEndedWithSpace = true;
+  for (const span of spans) {
+    const trimmed = span.raw.replace(/\s+/g, ' ').trim();
+    if (!trimmed) {
+      if (/\s/.test(span.raw)) prevEndedWithSpace = true;
+      continue;
+    }
+    const joinPrev = !prevEndedWithSpace && !/^\s/.test(span.raw) && words.length > 0 && !/^[(\["'“]/.test(trimmed);
+    const tokens = trimmed.split(' ').filter(Boolean);
+    distributeTimedWords(tokens, span.start, span.end, words, joinPrev);
+    prevEndedWithSpace = /\s$/.test(span.raw);
+  }
+  return words.length ? words : null;
+}
+
 // Auto-generated captions arrive as a rolling window ("line one", then
-// "line one word two", …). Collapse those into single lines so the strip
-// shows each lyric line once instead of fragments of it.
+// "line one word two", …) and often carry inline <HH:MM:SS.mmm><c> word
+// timestamps. Collapse rolling windows and keep word timings when present.
 export function parseVttText(text) {
   const lines = [];
   for (const block of String(text ?? '').split(/\r?\n\r?\n+/)) {
@@ -156,14 +223,40 @@ export function parseVttText(text) {
     const [rawStart, rawEnd] = rows[timing].split('-->');
     const start = parseVttTime(rawStart);
     const end = parseVttTime(rawEnd);
-    const lyric = cleanVttText(rows.slice(timing + 1).join(' '));
-    if (start === null || end === null || !lyric) continue;
+    if (start === null || end === null) continue;
+    let contentRows = rows.slice(timing + 1).filter((row) => row.trim());
+    if (!contentRows.length) continue;
+
+    // YouTube 2-line captions repeat the previous line on the top row while
+    // the new line rolls on the bottom row. Drop the repeated top row.
     const last = lines.at(-1);
-    if (last && (lyric === last.text || last.text.endsWith(lyric))) {
-      last.end = end;
+    while (contentRows.length > 1 && last && cleanVttText(contentRows[0]) === last.text) {
+      contentRows = contentRows.slice(1);
+    }
+
+    const joinedRaw = contentRows.join(' ');
+    const words = parseInlineTimedWords(
+      joinedRaw,
+      start,
+      end,
+      /<((?:\d+:)?\d{1,2}:\d{1,2}\.\d{1,3})>/g,
+      (match) => parseVttTime(match[1]),
+    );
+    if (words) {
+      const lyric = words.map((w) => w.text).join(' ');
+      if (!lyric || NON_LYRIC_CUE.test(lyric)) continue;
+      if (last && lyric === last.text) continue;
+      lines.push({ start: words[0].start, end: words.at(-1).end, text: lyric, words });
       continue;
     }
-    if (last && lyric.startsWith(last.text)) {
+
+    const lyric = cleanVttText(joinedRaw);
+    if (!lyric || NON_LYRIC_CUE.test(lyric)) continue;
+    if (last && (lyric === last.text || last.text.endsWith(lyric))) {
+      if (!last.words?.length) last.end = end;
+      continue;
+    }
+    if (last && !last.words?.length && lyric.startsWith(last.text)) {
       last.end = end;
       const rest = lyric.slice(last.text.length).trim();
       if (rest) lines.push({ start, end, text: rest });
@@ -174,20 +267,46 @@ export function parseVttText(text) {
   return lines;
 }
 
-// LRCLIB synced lyrics are LRC: [mm:ss.xx] text, starts only.
+// LRCLIB synced lyrics are LRC: [mm:ss.xx] text, starts only (or enhanced
+// LRC with inline <mm:ss.xx> word timestamps).
 export function parseLrcText(text) {
   const lines = [];
   for (const row of String(text ?? '').split(/\r?\n/)) {
     const tags = [...row.matchAll(/\[(\d+):(\d{1,2}(?:\.\d+)?)\]/g)];
     if (!tags.length) continue;
-    const lyric = cleanVttText(row.replace(/\[[^\]]*\]/g, ''));
+    const body = row.replace(/\[[^\]]*\]/g, '');
+    const lyric = cleanVttText(body);
     if (!lyric) continue;
+    const hasWordTags = tags.length === 1 && /<(\d+):(\d{1,2}(?:\.\d+)?)>/.test(body);
     for (const [, minutes, seconds] of tags) {
-      lines.push({ start: Number(minutes) * 60 + Number(seconds), end: Number(minutes) * 60 + Number(seconds) + 4, text: lyric });
+      const start = Number(minutes) * 60 + Number(seconds);
+      const entry = { start, end: start + 4, text: lyric };
+      if (hasWordTags) {
+        const words = parseInlineTimedWords(
+          body,
+          start,
+          start + 4,
+          /<(\d+):(\d{1,2}(?:\.\d+)?)>/g,
+          (match) => Number(match[1]) * 60 + Number(match[2]),
+        );
+        if (words?.length) {
+          entry.words = words;
+          entry.end = words.at(-1).end;
+        }
+      }
+      lines.push(entry);
     }
   }
   lines.sort((a, b) => a.start - b.start);
-  return lines.map((line, index) => ({ ...line, end: index + 1 < lines.length ? lines[index + 1].start : line.end }));
+  return lines.map((line, index) => {
+    const nextStart = index + 1 < lines.length ? lines[index + 1].start : line.end;
+    if (line.words?.length) {
+      const lastWord = line.words.at(-1);
+      if (nextStart > lastWord.start && lastWord.end > nextStart) lastWord.end = nextStart;
+      return { ...line, end: Math.max(line.start, lastWord.end) };
+    }
+    return { ...line, end: index + 1 < lines.length ? nextStart : line.end };
+  });
 }
 
 const matchKey = (value) => String(value ?? '')
@@ -228,25 +347,34 @@ async function fetchLrclibLines(info) {
   return hit ? parseLrcText(hit.syncedLyrics) : null;
 }
 
-// Local Whisper transcription (transcribe.py + faster-whisper) for videos
-// with no subtitles and no strict LRCLIB match. Best-effort: any failure
-// (python or the package missing, transcription error) returns null.
-async function transcribeAudioLines(audioPath) {
+// Local Whisper transcription / forced alignment (transcribe.py + faster-whisper).
+// Best-effort for YouTube imports (returns null on error); strict when invoked directly.
+async function transcribeAudioLines(audioPath, { alignLines = null, dir = null, throwOnError = false } = {}) {
   const script = fileURLToPath(new URL('./transcribe.py', import.meta.url));
   const model = /^\S+$/.test(process.env.WHISPER_MODEL || '') ? process.env.WHISPER_MODEL : 'tiny.en';
   const candidates = process.env.PYTHON_PATH ? [[process.env.PYTHON_PATH]] : [['python'], ['py'], ['python3']];
+  const extraArgs = [];
+  if (alignLines?.length && dir) {
+    const alignPath = join(dir, 'align.json');
+    await writeFile(alignPath, JSON.stringify(alignLines), 'utf8');
+    extraArgs.push('--align', alignPath);
+  }
   for (const command of candidates) {
     try {
-      const out = await runProcess(command, [script, audioPath, model], 10 * 60 * 1000, 'Transcription timed out.');
+      const out = await runProcess(command, [script, audioPath, model, ...extraArgs], 10 * 60 * 1000, 'Transcription timed out.');
       const lines = JSON.parse(out);
       return Array.isArray(lines) && lines.length ? lines : null;
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'EINVAL') continue;
-      console.error(`[youtube-lyrics] transcription unavailable: ${ytDlpErrorDetail(error) || String(error.message || error).slice(0, 200)}`);
+      const detail = ytDlpErrorDetail(error) || String(error.message || error).slice(0, 200);
+      console.error(`[youtube-lyrics] transcription unavailable: ${detail}`);
+      if (throwOnError) throw Object.assign(new Error(`Lyric transcription failed: ${detail}`), { statusCode: 503 });
       return null;
     }
   }
-  console.error('[youtube-lyrics] transcription unavailable: no python executable found (set PYTHON_PATH or install Python).');
+  const missing = 'no python executable found (set PYTHON_PATH or install Python).';
+  console.error(`[youtube-lyrics] transcription unavailable: ${missing}`);
+  if (throwOnError) throw Object.assign(new Error(`Local lyric sync is unavailable: ${missing}`), { statusCode: 503 });
   return null;
 }
 
@@ -362,10 +490,10 @@ export async function handleYoutubeImport(request, response) {
   }
 }
 
-// POST {"url": "..."} -> { lines: [{start, end, text}] } from the video's
-// English subtitles (manual subs preferred, auto-generated as fallback).
-// Absence of subtitles is not an error for the caller: it replies 404 and
-// the client simply loads the song without lyrics.
+// POST {"url": "..."} -> { lines: [{start, end, text, words?}] } from the video's
+// English subtitles (manual subs preferred, auto-generated as fallback), strict
+// LRCLIB match, or local Whisper transcription. Line-only subtitles/LRCLIB are
+// aligned against the audio with Whisper when available so words stay synced.
 export async function handleYoutubeLyrics(request, response) {
   const payload = await readJsonBody(request, response);
   if (payload === null) return;
@@ -378,6 +506,7 @@ export async function handleYoutubeLyrics(request, response) {
   const dir = await mkdtemp(join(tmpdir(), 'melynora-subs-'));
   try {
     let lastError = null;
+    let candidateLines = null;
     for (const flag of ['--write-subs', '--write-auto-subs']) {
       try {
         await runYtDlp([
@@ -394,21 +523,25 @@ export async function handleYoutubeLyrics(request, response) {
       if (!files.length) continue;
       const lines = parseVttText(await readFile(join(dir, files[0]), 'utf8'));
       if (lines.length) {
-        sendJson(response, 200, { lines });
-        return;
+        if (lines.some((line) => line.words?.length)) {
+          sendJson(response, 200, { lines });
+          return;
+        }
+        candidateLines = lines;
+        break;
       }
     }
-    // No usable subtitles. Fallbacks, in order: a strict LRCLIB match for
-    // this exact recording, then local Whisper transcription of the audio.
-    // (Many music videos have no captions at all, e.g. covers and uploads
-    // with captions disabled — transcription is usually accurate enough for
-    // clear vocals and takes seconds with the tiny model.)
     try {
-      const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...cookieArgs(), '--dump-single-json', url]));
-      const fromDatabase = await fetchLrclibLines(info).catch(() => null);
-      if (fromDatabase?.length) {
-        sendJson(response, 200, { lines: fromDatabase });
-        return;
+      if (!candidateLines) {
+        const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...cookieArgs(), '--dump-single-json', url]));
+        const fromDatabase = await fetchLrclibLines(info).catch(() => null);
+        if (fromDatabase?.length) {
+          if (fromDatabase.some((line) => line.words?.length)) {
+            sendJson(response, 200, { lines: fromDatabase });
+            return;
+          }
+          candidateLines = fromDatabase;
+        }
       }
       await runYtDlp([
         '--no-playlist', '--no-warnings', '--max-filesize', '100M', ...cookieArgs(),
@@ -417,15 +550,26 @@ export async function handleYoutubeLyrics(request, response) {
       ]);
       const audioFiles = (await readdir(dir)).filter((name) => /^audio\.[A-Za-z0-9]+$/.test(name));
       if (audioFiles.length) {
-        const transcribed = await transcribeAudioLines(join(dir, audioFiles[0]));
-        if (transcribed?.length) {
-          sendJson(response, 200, { lines: transcribed });
+        const audioPath = join(dir, audioFiles[0]);
+        const synced = await transcribeAudioLines(audioPath, { alignLines: candidateLines, dir });
+        if (synced?.length) {
+          sendJson(response, 200, { lines: synced });
           return;
         }
       }
     } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'EINVAL') throw error;
+      if (error.code === 'ENOENT' || error.code === 'EINVAL') {
+        if (candidateLines) {
+          sendJson(response, 200, { lines: candidateLines });
+          return;
+        }
+        throw error;
+      }
       if (!lastError) lastError = error;
+    }
+    if (candidateLines?.length) {
+      sendJson(response, 200, { lines: candidateLines });
+      return;
     }
     if (lastError && !response.writableEnded) {
       const detail = ytDlpErrorDetail(lastError);
@@ -444,6 +588,73 @@ export async function handleYoutubeLyrics(request, response) {
       const detail = ytDlpErrorDetail(error);
       console.error(`[youtube-lyrics] ${id}: ${detail}`);
       sendJson(response, 502, { error: `Could not fetch subtitles for that video: ${detail}` });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// POST multipart/form-data (audio file + optional JSON lyrics array) -> { lines }
+// Runs local faster-whisper word transcription or alignment on uploaded audio.
+export async function handleLyricsSync(request, response) {
+  const maxBodyBytes = MAX_IMPORT_BYTES + 2 * 1024 * 1024;
+  const contentLength = Number(request.headers['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > maxBodyBytes) {
+    sendJson(response, 413, { error: 'Audio upload exceeds the 100 MB limit.' });
+    return;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'melynora-sync-'));
+  try {
+    let received = 0;
+    const limited = Readable.toWeb(request).pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        if (received > maxBodyBytes) {
+          controller.error(Object.assign(new Error('Audio upload exceeds the 100 MB limit.'), { statusCode: 413 }));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }));
+    const form = await new Request('http://localhost/api/lyrics/sync', {
+      method: 'POST',
+      headers: request.headers,
+      body: limited,
+      duplex: 'half',
+    }).formData();
+    const audio = form.get('audio');
+    if (!audio || typeof audio.arrayBuffer !== 'function' || !audio.size) {
+      sendJson(response, 400, { error: 'Send an audio file in the "audio" form field.' });
+      return;
+    }
+    if (audio.size > MAX_IMPORT_BYTES) {
+      sendJson(response, 413, { error: 'Audio upload exceeds the 100 MB limit.' });
+      return;
+    }
+    let alignLines = null;
+    const rawLyrics = form.get('lyrics');
+    if (typeof rawLyrics === 'string' && rawLyrics.trim()) {
+      const parsed = JSON.parse(rawLyrics);
+      if (Array.isArray(parsed) && parsed.length) alignLines = parsed;
+    }
+    const extMatch = /\.([A-Za-z0-9]{1,8})$/.exec(audio.name || '');
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'audio';
+    const audioPath = join(dir, `upload.${ext}`);
+    await writeFile(audioPath, Buffer.from(await audio.arrayBuffer()));
+    const lines = await transcribeAudioLines(audioPath, { alignLines, dir, throwOnError: true });
+    if (!lines?.length) {
+      sendJson(response, 404, { error: 'Could not detect matching vocal words in that audio.' });
+      return;
+    }
+    sendJson(response, 200, { lines });
+  } catch (error) {
+    if (response.writableEnded) return;
+    if (error.statusCode === 413 || error.statusCode === 503) {
+      sendJson(response, error.statusCode, { error: error.message });
+    } else if (error instanceof SyntaxError) {
+      sendJson(response, 400, { error: 'Invalid lyrics JSON payload.' });
+    } else {
+      sendJson(response, 400, { error: error.message || 'Could not parse lyric sync request.' });
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

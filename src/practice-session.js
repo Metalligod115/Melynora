@@ -1,9 +1,9 @@
 import { createDemo } from './demo.js';
 import { readHistory, saveSongEntry } from './history.js';
-import { classifyMicFrame, openMicrophone } from './microphone.js';
+import { classifyMicFrame, listAudioInputs, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
-import { lyricIndexAt, parseLyrics } from './lyrics.js';
+import { hasWordTimings, lineProgress, lyricIndexAt, parseLyrics, wordProgress } from './lyrics.js';
 import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
 
@@ -45,9 +45,12 @@ export function mountPracticeSession(root, dialogs) {
   let lastPaint = -Infinity;
   let currentLyricIndex = -1;
   let currentLyricEl = null;
+  let currentLyricWords = [];
+  let syncController = null;
   let dragSelection = null;
   let idleDeadline = 0;
   let idleTimer = 0;
+  let deviceRefreshId = 0;
 
   const transport = createTransport(mainAudio, leadAudio, {
     signal,
@@ -55,6 +58,7 @@ export function mountPracticeSession(root, dialogs) {
       if (signal.aborted) return;
       position = time;
       if (!transport.isPlaying() || performance.now() - lastPaint >= 45) paint();
+      else updateLyrics(time);
     },
     onRepetition() {
       if (mode !== 'practice' || !loop) return;
@@ -111,6 +115,13 @@ export function mountPracticeSession(root, dialogs) {
     $('finish').hidden = !scoredRun;
     $('mic-delay').disabled = scoredRun || playing;
     $('mic').disabled = !ready;
+    const syncButton = $('sync-lyrics');
+    if (syncButton) {
+      syncButton.hidden = !ready || Boolean(song?.isDemo) || hasWordTimings(song?.lyrics);
+      syncButton.disabled = !ready || Boolean(syncController);
+      syncButton.textContent = syncController ? 'Syncing…' : (song?.lyrics?.length ? 'Sync words' : 'Detect lyrics');
+    }
+    $('mic-device').disabled = !ready;
     const selecting = ready && practice && $('loop').checked;
     canvas.style.cursor = selecting ? 'crosshair' : '';
     const hint = $('timeline-hint');
@@ -153,17 +164,38 @@ export function mountPracticeSession(root, dialogs) {
     updateLyrics(position);
   }
 
+  function clearLyricHighlight(el, wordEls) {
+    if (!el) return;
+    el.classList.remove('is-current');
+    el.style.removeProperty('--p');
+    for (const wordEl of wordEls) {
+      wordEl.classList.remove('is-active', 'is-sung');
+      wordEl.style.removeProperty('--p');
+    }
+  }
+
   function renderLyrics() {
     const lines = song?.lyrics ?? [];
     const list = $('lyrics-lines');
     currentLyricIndex = -1;
     currentLyricEl = null;
+    currentLyricWords = [];
     list.replaceChildren(...lines.map((line) => {
       const item = document.createElement('li');
-      const span = document.createElement('span');
-      span.className = 'lyric-text';
-      span.textContent = line.text;
-      item.append(span);
+      if (line.words?.length) {
+        line.words.forEach((word, index) => {
+          if (index > 0) item.append(' ');
+          const span = document.createElement('span');
+          span.className = 'lyric-word';
+          span.textContent = word.text;
+          item.append(span);
+        });
+      } else {
+        const span = document.createElement('span');
+        span.className = 'lyric-text';
+        span.textContent = line.text;
+        item.append(span);
+      }
       return item;
     }));
     list.style.transform = '';
@@ -172,17 +204,17 @@ export function mountPracticeSession(root, dialogs) {
   }
 
   // Keeps the current lyric line centered in the strip: the list slides so
-  // the active line sits in the middle slot, and a fill shows its progress.
+  // the active line sits in the middle slot, and each word fills in sync with the audio.
   function updateLyrics(time, force = false) {
     const lines = song?.lyrics;
     if (!lines?.length) return;
     const index = lyricIndexAt(lines, time);
     const list = $('lyrics-lines');
     if (force || index !== currentLyricIndex) {
-      currentLyricEl?.classList.remove('is-current');
-      currentLyricEl?.style.removeProperty('--p');
+      clearLyricHighlight(currentLyricEl, currentLyricWords);
       currentLyricIndex = index;
       currentLyricEl = index >= 0 ? list.children[index] ?? null : null;
+      currentLyricWords = currentLyricEl ? Array.from(currentLyricEl.querySelectorAll('.lyric-word')) : [];
       currentLyricEl?.classList.add('is-current');
       const lineHeight = list.children[0]?.offsetHeight || 32;
       const centered = Math.max(0, index);
@@ -190,8 +222,18 @@ export function mountPracticeSession(root, dialogs) {
     }
     if (currentLyricEl && index >= 0) {
       const line = lines[index];
-      const progress = Math.min(1, Math.max(0, (time - line.start) / Math.max(0.1, line.end - line.start)));
-      currentLyricEl.style.setProperty('--p', Math.round(progress * 100));
+      if (line.words?.length && currentLyricWords.length === line.words.length) {
+        for (let i = 0; i < line.words.length; i += 1) {
+          const p = wordProgress(line.words[i], time);
+          const wordEl = currentLyricWords[i];
+          wordEl.style.setProperty('--p', (p * 100).toFixed(1));
+          wordEl.classList.toggle('is-active', p > 0 && p < 1);
+          wordEl.classList.toggle('is-sung', p >= 1);
+        }
+      } else {
+        const progress = lineProgress(line, time);
+        currentLyricEl.style.setProperty('--p', (progress * 100).toFixed(1));
+      }
     }
   }
 
@@ -247,6 +289,49 @@ export function mountPracticeSession(root, dialogs) {
     if (!transport.isPlaying() && performance.now() - lastPaint >= 60) paint();
   }
 
+  async function refreshAudioInputs() {
+    const refreshId = ++deviceRefreshId;
+    const select = $('mic-device');
+    const previous = select.value;
+    const options = await listAudioInputs();
+    if (signal.aborted || refreshId !== deviceRefreshId) return;
+    select.replaceChildren(...options.map(({ value, label }) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    select.value = options.some((option) => option.value === previous) ? previous : '';
+  }
+
+  async function startMic() {
+    const controller = new AbortController();
+    const deviceId = $('mic-device').value;
+    micController = controller;
+    micMessage = 'Requesting microphone access…';
+    renderControls();
+    try {
+      microphone = await openMicrophone(receiveMic, (message) => {
+        if (micController !== controller) return;
+        stopMic(message);
+        if (scoredRun) transport.pause();
+        renderControls();
+      }, controller.signal, { deviceId });
+      if (controller.signal.aborted) return false;
+      micMessage = 'Sing or hum a steady note to check the input.';
+      renderControls();
+      void refreshAudioInputs();
+      return true;
+    } catch (error) {
+      if (controller.signal.aborted) return false;
+      if (error.name === 'NotAllowedError') micAutoBlocked = true;
+      stopMic(microphoneErrorMessage(error, deviceId));
+      renderControls();
+      void refreshAudioInputs();
+      return false;
+    }
+  }
+
   async function toggleMic() {
     if (micController) {
       micAutoBlocked = true; // explicit off/cancel: respect it, don't auto-enable again
@@ -259,29 +344,7 @@ export function mountPracticeSession(root, dialogs) {
       paint();
       return false;
     }
-    const controller = new AbortController();
-    micController = controller;
-    micMessage = 'Requesting microphone access…';
-    renderControls();
-    try {
-      microphone = await openMicrophone(receiveMic, (message) => {
-        if (micController !== controller) return;
-        stopMic(message);
-        if (scoredRun) transport.pause();
-        renderControls();
-      }, controller.signal);
-      if (controller.signal.aborted) return false;
-      micMessage = 'Sing or hum a steady note to check the input.';
-      renderControls();
-      return true;
-    } catch (error) {
-      if (controller.signal.aborted) return false;
-      if (error.name === 'NotAllowedError') micAutoBlocked = true;
-      stopMic(error.name === 'NotAllowedError' ? 'Microphone permission was denied. Allow access in your browser and try again.'
-        : error.name === 'NotFoundError' ? 'No microphone was found. Connect one and try again.' : error.message);
-      renderControls();
-      return false;
-    }
+    return startMic();
   }
 
   // Microphone on by default: enable it automatically when a song is ready
@@ -297,6 +360,8 @@ export function mountPracticeSession(root, dialogs) {
     idleDeadline = 0;
     loading?.abort();
     loading = null;
+    syncController?.abort();
+    syncController = null;
     stopMic();
   }
 
@@ -316,6 +381,7 @@ export function mountPracticeSession(root, dialogs) {
     $('lyrics').hidden = true;
     currentLyricIndex = -1;
     currentLyricEl = null;
+    currentLyricWords = [];
     $('preparation').textContent = message;
     $('progress').hidden = true;
     $('try-demo').hidden = false;
@@ -376,7 +442,9 @@ export function mountPracticeSession(root, dialogs) {
       const knownReference = demo ? compareKnownReference(targets, demo.notes, FRAME_SECONDS) : null;
       targets = targets.map(quantizePitch);
       song = {
-        id: identity, title, hasLead: Boolean(leadFile), targets, range: pitchRange(targets), duration,
+        id: identity, title, hasLead: Boolean(leadFile), isDemo: Boolean(demo),
+        sourceFile: demo ? null : (leadFile ?? file),
+        targets, range: pitchRange(targets), duration,
         lyrics: parseLyrics(lyrics, duration),
         metrics, preparationMs: performance.now() - started,
         knownReference,
@@ -416,13 +484,64 @@ export function mountPracticeSession(root, dialogs) {
 
   function loadDemo() {
     const demo = createDemo();
-    // Timed to the demo melody's phrases (beat = 0.625s at 96bpm).
+    const n = demo.notes;
+    const splitNote = (note, first, second) => {
+      const mid = (note.start + note.end) / 2;
+      return [{ start: note.start, end: mid, text: first }, { start: mid, end: note.end, text: second }];
+    };
+    const finalNote = n[22];
+    const finalWords = ['Then', 'sing', 'it', 'through', 'for', 'a', 'score'];
+    const finalStep = (finalNote.end - finalNote.start) / finalWords.length;
     const lyrics = [
-      { start: 2.2, end: 8.1, text: 'Evening light on the melody' },
-      { start: 8.1, end: 13.1, text: 'Follow every note as it rises' },
-      { start: 13.1, end: 18.1, text: 'Sing the line and hold it steady' },
-      { start: 18.1, end: 23.1, text: 'Loop the section, take it slower' },
-      { start: 23.1, end: 25, text: 'Then sing it through for a score' },
+      {
+        start: n[0].start, end: n[5].end, text: 'Evening light on the melody',
+        words: [
+          { start: n[0].start, end: n[0].end, text: 'Evening' },
+          { start: n[1].start, end: n[1].end, text: 'light' },
+          { start: n[2].start, end: n[2].end, text: 'on' },
+          { start: n[3].start, end: n[3].end, text: 'the' },
+          { start: n[4].start, end: n[5].end, text: 'melody' },
+        ],
+      },
+      {
+        start: n[6].start, end: n[10].end, text: 'Follow every note as it rises',
+        words: [
+          { start: n[6].start, end: n[6].end, text: 'Follow' },
+          { start: n[7].start, end: n[7].end, text: 'every' },
+          { start: n[8].start, end: n[8].end, text: 'note' },
+          ...splitNote(n[9], 'as', 'it'),
+          { start: n[10].start, end: n[10].end, text: 'rises' },
+        ],
+      },
+      {
+        start: n[11].start, end: n[16].end, text: 'Sing the line and hold it steady',
+        words: [
+          { start: n[11].start, end: n[11].end, text: 'Sing' },
+          ...splitNote(n[12], 'the', 'line'),
+          { start: n[13].start, end: n[13].end, text: 'and' },
+          { start: n[14].start, end: n[14].end, text: 'hold' },
+          { start: n[15].start, end: n[15].end, text: 'it' },
+          { start: n[16].start, end: n[16].end, text: 'steady' },
+        ],
+      },
+      {
+        start: n[17].start, end: n[21].end, text: 'Loop the section, take it slower',
+        words: [
+          ...splitNote(n[17], 'Loop', 'the'),
+          { start: n[18].start, end: n[18].end, text: 'section,' },
+          { start: n[19].start, end: n[19].end, text: 'take' },
+          { start: n[20].start, end: n[20].end, text: 'it' },
+          { start: n[21].start, end: n[21].end, text: 'slower' },
+        ],
+      },
+      {
+        start: finalNote.start, end: finalNote.end, text: 'Then sing it through for a score',
+        words: finalWords.map((text, index) => ({
+          start: finalNote.start + index * finalStep,
+          end: finalNote.start + (index + 1) * finalStep,
+          text,
+        })),
+      },
     ];
     void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo, lyrics });
   }
@@ -603,6 +722,39 @@ export function mountPracticeSession(root, dialogs) {
     paint();
   }
 
+  async function syncSongLyrics() {
+    if (!song?.sourceFile || syncController) return;
+    const targetSong = song;
+    const controller = new AbortController();
+    syncController = controller;
+    status('Syncing lyrics with audio…');
+    renderControls();
+    try {
+      const form = new FormData();
+      form.append('audio', targetSong.sourceFile, targetSong.sourceFile.name || 'audio.m4a');
+      if (targetSong.lyrics.length) {
+        form.append('lyrics', JSON.stringify(targetSong.lyrics.map(({ start, end, text }) => ({ start, end, text }))));
+      }
+      const response = await fetch('/api/lyrics/sync', { method: 'POST', body: form, signal: controller.signal });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || `Lyric sync failed (${response.status}).`);
+      if (controller.signal.aborted || song !== targetSong) return;
+      const synced = parseLyrics(data?.lines, targetSong.duration);
+      if (!synced.length) throw new Error('No vocal words could be synced in this audio.');
+      targetSong.lyrics = synced;
+      status('');
+      renderLyrics();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      status(error instanceof TypeError ? 'Local lyric sync requires the app server (npm start or npm run dev).' : error.message);
+    } finally {
+      if (syncController === controller) {
+        syncController = null;
+        renderControls();
+      }
+    }
+  }
+
   function flagTarget() {
     const index = Math.floor(position / FRAME_SECONDS);
     if (!song?.targets[index]) return;
@@ -685,8 +837,24 @@ export function mountPracticeSession(root, dialogs) {
     $('lead-value').textContent = `${volume}%`;
   });
   listen($('mic'), 'click', () => { micAutoBlocked = false; void toggleMic(); });
+  listen($('mic-device'), 'change', () => {
+    if (!micController) return;
+    micAutoBlocked = false;
+    if (scoredRun) {
+      transport.pause();
+      status('Pass the input check to resume scoring.');
+    }
+    stopMic();
+    renderControls();
+    paint();
+    void startMic();
+  });
+  if (navigator.mediaDevices?.addEventListener) {
+    listen(navigator.mediaDevices, 'devicechange', () => { void refreshAudioInputs(); });
+  }
   listen($('play'), 'click', togglePlayback);
   listen($('finish'), 'click', finishScored);
+  if ($('sync-lyrics')) listen($('sync-lyrics'), 'click', syncSongLyrics);
   listen($('flag'), 'click', flagTarget);
   listen($('export'), 'click', exportReport);
   listen(window, 'pagehide', () => endSession());
@@ -695,6 +863,7 @@ export function mountPracticeSession(root, dialogs) {
   listen(document, 'visibilitychange', expireIdleSession);
   const resizeObserver = new ResizeObserver(paint);
   resizeObserver.observe(canvas);
+  void refreshAudioInputs();
   loadDemo();
 
   return {

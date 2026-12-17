@@ -58,3 +58,48 @@ test('error detail keeps the last yt-dlp ERROR line without urls', () => {
   equal(ytDlpErrorDetail(error), '[youtube] abc: This video is unavailable');
   equal(ytDlpErrorDetail(new Error('nope https://x.y/z')), 'yt-dlp reported an error.');
 });
+
+test('parses YouTube auto-caption VTT with cue settings and inline word timings', () => {
+  const vtt = [
+    'WEBVTT',
+    'Kind: captions',
+    'Language: en',
+    '',
+    '00:00:00.500 --> 00:00:01.000 align:start position:0%',
+    '[Music]',
+    '',
+    '00:00:18.640 --> 00:00:20.550 align:start position:0%',
+    "We're<00:00:18.880><c> no</c><00:00:19.120><c> strangers</c><00:00:19.680><c> to</c><00:00:19.920><c> love</c>",
+    '',
+    '00:00:20.550 --> 00:00:20.560 align:start position:0%',
+    "We're no strangers to love",
+    '',
+    '00:00:20.560 --> 00:00:22.400 align:start position:0%',
+    "We're no strangers to love",
+    'You<00:00:20.800><c> know</c><00:00:21.040><c> the</c><00:00:21.280><c> rules</c>',
+  ].join('\n');
+  const lines = parseVttText(vtt);
+  equal(lines.length, 2);
+  equal(lines[0].text, "We're no strangers to love");
+  equal(lines[0].start, 18.64);
+  equal(lines[0].end, 20.55);
+  equal(lines[0].words.length, 5);
+  deepStrictEqual(lines[0].words[0], { start: 18.64, end: 18.88, text: "We're" });
+  deepStrictEqual(lines[0].words[4], { start: 19.92, end: 20.55, text: 'love' });
+  equal(lines[1].text, 'You know the rules');
+  equal(lines[1].words.length, 4);
+  deepStrictEqual(lines[1].words[0], { start: 20.56, end: 20.8, text: 'You' });
+});
+
+test('parses enhanced LRC with inline word timestamps', () => {
+  const lrc = '[00:02.00]<00:02.00>First <00:02.40>word <00:03.10>here<00:03.60>\n[00:05.00]Plain line';
+  const lines = parseLrcText(lrc);
+  equal(lines.length, 2);
+  deepStrictEqual(lines[0].words, [
+    { start: 2, end: 2.4, text: 'First' },
+    { start: 2.4, end: 3.1, text: 'word' },
+    { start: 3.1, end: 3.6, text: 'here' },
+  ]);
+  equal(lines[0].end, 3.6);
+  equal(lines[1].words, undefined);
+});

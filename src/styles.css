@@ -79,6 +79,7 @@ h1 { font-size: clamp(2.05rem, 5vw, 3.3rem); font-weight: 700; letter-spacing: -
 canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; background: #12141a; border: 1px solid #2d303a; border-radius: 9px; touch-action: none; }
 .studio input[type="range"] { margin-top: 12px; }
 .timeline-footer { min-height: 39px; flex-wrap: wrap; }
+.timeline-actions { display: flex; gap: 6px; align-items: center; }
 .lyrics { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 4px; }
 .lyrics-window {
   height: calc(3 * 1.75em); overflow: hidden;
@@ -88,14 +89,18 @@ canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; backgro
 .lyrics-lines { list-style: none; margin: 0; padding: 0; transition: transform .45s ease; }
 .lyrics-lines li {
   height: 1.75em; line-height: 1.75; padding: 0 12px; text-align: center;
-  font-size: 1.05rem; color: var(--muted); opacity: .45;
+  font-size: clamp(0.92rem, 2.2vw, 1.05rem); color: var(--muted); opacity: .45;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .lyrics-lines li.is-current { opacity: 1; font-weight: 650; }
-.lyrics-lines li.is-current .lyric-text {
+.lyrics-lines li.is-current .lyric-text,
+.lyrics-lines li.is-current .lyric-word {
   background-image: linear-gradient(90deg, #eaffb5, var(--accent) calc(var(--p, 0) * 1%), var(--muted) 0);
   -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; color: transparent;
+}
+.lyrics-lines li.is-current .lyric-word.is-active {
+  filter: drop-shadow(0 0 6px rgba(213, 247, 139, 0.35));
 }
 .numbers { font: .83rem ui-monospace, monospace; color: var(--muted); }
 .feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: .8rem; }
@@ -140,6 +145,9 @@ canvas { width: 100%; height: clamp(225px, 30vw, 315px); display: block; backgro
 .mic-section, .practice-controls { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--border); }
 .control-heading, .check { font-size: .84rem; }
 .control-heading output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mic-controls { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.mic-controls select { flex: 1; min-width: 0; min-height: 36px; font-size: .84rem; text-overflow: ellipsis; }
+.mic-controls .button { flex: none; }
 .mic-section meter { display: block; width: 100%; height: 11px; margin: 4px 0 6px; }
 meter::-webkit-meter-bar { background: #111216; border: none; }
 meter::-webkit-meter-optimum-value { background: var(--accent); }

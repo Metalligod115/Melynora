@@ -52,7 +52,8 @@ export default function YoutubeImport({ onImport }) {
         }
         return null;
       };
-      const lyricsPromise = fetchLyrics();
+      let lyricsSettled = false;
+      const lyricsPromise = fetchLyrics().finally(() => { lyricsSettled = true; });
       try {
         const response = await fetch('/api/youtube', {
           method: 'POST',
@@ -77,6 +78,7 @@ export default function YoutubeImport({ onImport }) {
         } catch { /* keep the fallback title */ }
         title = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '').trim() || 'YouTube audio';
         const file = new File([blob], `${title}.${EXTENSIONS[type] || 'm4a'}`, { type });
+        if (!lyricsSettled) status.textContent = 'Syncing lyrics with audio…';
         const lyrics = await lyricsPromise;
         status.textContent = '';
         onImport({ title, file, leadFile: null, solo: true, lyrics });

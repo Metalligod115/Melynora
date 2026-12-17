@@ -39,8 +39,10 @@ async function startServer(t, password, extraEnv = {}) {
   const env = { ...process.env, PORT: '0', ...extraEnv };
   delete env.MELYNORA_TEST_PASSWORD;
   delete env.YTDLP_PATH;
+  delete env.PYTHON_PATH;
   if (password !== undefined) env.MELYNORA_TEST_PASSWORD = password;
   if (extraEnv.YTDLP_PATH !== undefined) env.YTDLP_PATH = extraEnv.YTDLP_PATH;
+  if (extraEnv.PYTHON_PATH !== undefined) env.PYTHON_PATH = extraEnv.PYTHON_PATH;
   const child = spawn(process.execPath, [join(deployment, 'server.mjs')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = createInterface({ input: child.stdout });
   t.after(async () => {
@@ -119,4 +121,23 @@ test('youtube import validates urls and reports a missing yt-dlp clearly', { tim
   assert.equal((await fetch(`${address}/api/youtube/lyrics`)).status, 405);
   assert.equal((await lyrics({ url: 'https://example.com/watch?v=dQw4w9WgXcQ' })).status, 400);
   assert.equal((await lyrics({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })).status, 503);
+});
+
+test('lyrics sync endpoint validates multipart uploads and reports missing python clearly', { timeout: 5000 }, async (t) => {
+  const address = await startServer(t, undefined, { PYTHON_PATH: join(deployment, 'no-such-python') });
+  assert.equal((await fetch(`${address}/api/lyrics/sync`)).status, 405);
+  const emptyForm = new FormData();
+  const noAudio = await fetch(`${address}/api/lyrics/sync`, { method: 'POST', body: emptyForm });
+  assert.equal(noAudio.status, 400);
+
+  const badJsonForm = new FormData();
+  badJsonForm.append('audio', new Blob([new Uint8Array(64)], { type: 'audio/wav' }), 'song.wav');
+  badJsonForm.append('lyrics', '{bad');
+  assert.equal((await fetch(`${address}/api/lyrics/sync`, { method: 'POST', body: badJsonForm })).status, 400);
+
+  const validForm = new FormData();
+  validForm.append('audio', new Blob([new Uint8Array(64)], { type: 'audio/wav' }), 'song.wav');
+  const missingPython = await fetch(`${address}/api/lyrics/sync`, { method: 'POST', body: validForm });
+  assert.equal(missingPython.status, 503);
+  assert.match((await missingPython.json()).error, /python/i);
 });

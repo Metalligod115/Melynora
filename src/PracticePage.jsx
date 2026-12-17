@@ -68,7 +68,10 @@ export default function PracticePage() {
                 <span>Voice <b id="voice">–</b></span>
                 <strong id="guidance">Ready to listen</strong>
               </div>
-              <button type="button" className="button quiet" id="flag" disabled>Flag target</button>
+              <div className="timeline-actions">
+                <button type="button" className="button quiet" id="sync-lyrics" hidden>Sync words</button>
+                <button type="button" className="button quiet" id="flag" disabled>Flag target</button>
+              </div>
             </div>
             <div id="lyrics" className="lyrics" hidden aria-label="Lyrics">
               <div className="lyrics-window">
@@ -87,7 +90,12 @@ export default function PracticePage() {
             <p className="mode-description" id="mode-description">Listen or repeat a section. Enable the mic for live feedback.</p>
             <div className="mic-section">
               <div className="control-heading">
-                <label htmlFor="mic-level">Microphone</label>
+                <label htmlFor="mic-device">Microphone</label>
+              </div>
+              <div className="mic-controls">
+                <select id="mic-device" defaultValue="" disabled>
+                  <option value="">Default input</option>
+                </select>
                 <button className="button quiet" id="mic" type="button" disabled>Enable mic</button>
               </div>
               <meter id="mic-level" min="0" max="1" value="0" aria-label="Microphone level" />
