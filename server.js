@@ -3,10 +3,13 @@ import { createReadStream } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { handlePsarcImport } from './psarc-import.js';
-import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch } from './youtube-import.js';
+import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch, handleYoutubeWarmups } from './youtube-import.js';
 
 const port = Number(process.env.PORT ?? 4173);
-const types = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
+const types = {
+  html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
+  svg: 'image/svg+xml', webp: 'image/webp', woff2: 'font/woff2',
+};
 const testPassword = process.env.MELYNORA_TEST_PASSWORD;
 if (testPassword === '') throw new Error('MELYNORA_TEST_PASSWORD is set but empty.');
 const hash = (bytes) => createHash('sha256').update(bytes).digest();
@@ -33,7 +36,7 @@ const server = createServer(async (request, response) => {
     }
   }
   const path = request.url?.split('?')[0];
-  if (path === '/api/psarc' || path === '/api/youtube' || path === '/api/youtube/search' || path === '/api/lyrics/sync' || path === '/api/lyrics/search' || path === '/api/lyrics/fetch') {
+  if (path === '/api/psarc' || path === '/api/youtube' || path === '/api/youtube/search' || path === '/api/youtube/warmups' || path === '/api/lyrics/sync' || path === '/api/lyrics/search' || path === '/api/lyrics/fetch') {
     if (request.method !== 'POST') {
       response.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: `POST to ${path}.` }));
       return;
@@ -41,12 +44,13 @@ const server = createServer(async (request, response) => {
     if (path === '/api/psarc') await handlePsarcImport(request, response);
     else if (path === '/api/lyrics/sync') await handleLyricsSync(request, response);
     else if (path === '/api/youtube/search') await handleYoutubeSearch(request, response);
+    else if (path === '/api/youtube/warmups') await handleYoutubeWarmups(request, response);
     else if (path === '/api/lyrics/search') await handleLyricsSearch(request, response);
     else if (path === '/api/lyrics/fetch') await handleLyricsFetch(request, response);
     else await handleYoutubeImport(request, response);
     return;
   }
-  const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css)$/.test(path) && path.slice(1);
+  const file = path === '/' ? 'index.html' : /^\/assets\/[A-Za-z0-9_-]+\.(?:js|css|svg|webp|woff2)$/.test(path) && path.slice(1);
   if (!['GET', 'HEAD'].includes(request.method)) {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;
@@ -60,7 +64,7 @@ const server = createServer(async (request, response) => {
   try {
     const { size } = await stat(asset);
     response.writeHead(200, {
-      'Content-Type': `${types[file.split('.').at(-1)]}; charset=utf-8`,
+      'Content-Type': types[file.split('.').at(-1)],
       'Content-Length': size,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',

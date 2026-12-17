@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal } from 'node:assert/strict';
-import { handleYoutubeSearch, parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { handleYoutubeSearch, handleYoutubeWarmups, parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
 
 test('YouTube search returns unique practice videos in order without downloading audio', async () => {
   const video = { id: 'dQw4w9WgXcQ', title: 'Song', channel: 'Artist', duration: 900 };
@@ -54,6 +54,130 @@ test('YouTube search still works when the isolated vocals search fails', async (
   });
   equal(response.status, 200);
   deepStrictEqual(response.body.results.map(video => video.id), ['plainBBBBBB']);
+});
+
+function fakeResponse() {
+  return {
+    writeHead(status) { this.status = status; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+}
+
+const warmupPlaylist = JSON.stringify({ channel: 'Jacobs Vocal Academy', entries: [
+  { id: 'warmAAAAAAA', title: '10 Minute Vocal Warm Up', duration: 600.4 },
+  null,
+  { id: 'breathBBBBB', title: 'Breathing exercises for singers', duration: 300 },
+  { id: 'warmCCCCCCC', title: 'Daily warmup for tenors', channel: 'Guest Coach', duration: 420 },
+  { id: 'bad', title: 'Quick Warm Up', duration: 120 },
+  { id: 'warmAAAAAAA', title: '10 Minute Vocal Warm Up (duplicate)', duration: 600 },
+  { id: 'longDDDDDDD', title: 'Full warm-up routine', duration: 901 },
+  { id: 'liveEEEEEEE', title: 'Live warm up session', live_status: 'is_live' },
+  { id: 'soonFFFFFFF', title: 'Upcoming warm up', live_status: 'is_upcoming' },
+  { id: 'warmGGGGGGG', title: 'Belting Warm-Ups', uploader: 'Uploader Name' },
+  { id: 'edgeHHHHHHH', title: 'Exactly fifteen minute WARMUPS', duration: 900 },
+] });
+
+test('YouTube warmups keep short warm-up videos from the channel with channel fallback', async () => {
+  const response = fakeResponse();
+  const calls = [];
+  await handleYoutubeWarmups(null, response, async (args) => {
+    calls.push(args);
+    return warmupPlaylist;
+  }, {});
+  equal(calls.length, 1);
+  equal(calls[0].includes('--flat-playlist'), true);
+  equal(calls[0].includes('--dump-single-json'), true);
+  equal(calls[0].at(-1), 'https://www.youtube.com/@Jacobsvocalacademy/videos');
+  equal(response.status, 200);
+  deepStrictEqual(response.body.results, [
+    { id: 'warmAAAAAAA', title: '10 Minute Vocal Warm Up', channel: 'Jacobs Vocal Academy', duration: 600 },
+    { id: 'warmCCCCCCC', title: 'Daily warmup for tenors', channel: 'Guest Coach', duration: 420 },
+    { id: 'warmGGGGGGG', title: 'Belting Warm-Ups', channel: 'Uploader Name', duration: null },
+    { id: 'edgeHHHHHHH', title: 'Exactly fifteen minute WARMUPS', channel: 'Jacobs Vocal Academy', duration: 900 },
+  ]);
+});
+
+test('YouTube warmups fall back to the playlist uploader for the channel name', async () => {
+  const response = fakeResponse();
+  await handleYoutubeWarmups(null, response, async () => JSON.stringify({
+    uploader: 'Playlist Uploader', entries: [{ id: 'warmAAAAAAA', title: 'Warm up', duration: 60 }],
+  }), {});
+  deepStrictEqual(response.body.results, [{ id: 'warmAAAAAAA', title: 'Warm up', channel: 'Playlist Uploader', duration: 60 }]);
+});
+
+test('YouTube warmups are cached and concurrent requests share one fetch', async () => {
+  let count = 0;
+  const extract = async () => { count += 1; return warmupPlaylist; };
+
+  const sequential = {};
+  const first = fakeResponse();
+  const second = fakeResponse();
+  await handleYoutubeWarmups(null, first, extract, sequential);
+  await handleYoutubeWarmups(null, second, extract, sequential);
+  equal(count, 1);
+  equal(second.status, 200);
+  deepStrictEqual(second.body, first.body);
+  equal(sequential.pending, null);
+
+  count = 0;
+  const concurrent = {};
+  const responses = [fakeResponse(), fakeResponse(), fakeResponse()];
+  await Promise.all(responses.map(response => handleYoutubeWarmups(null, response, extract, concurrent)));
+  equal(count, 1);
+  for (const response of responses) {
+    equal(response.status, 200);
+    equal(response.body.results.length, 4);
+  }
+
+  count = 0;
+  const expired = { videos: [{ id: 'staleAAAAAA', title: 'Old warm up', channel: 'X', duration: 10 }], at: Date.now() - 13 * 60 * 60 * 1000, pending: null };
+  const refreshed = fakeResponse();
+  await handleYoutubeWarmups(null, refreshed, extract, expired);
+  equal(count, 1);
+  equal(refreshed.body.results[0].id, 'warmAAAAAAA');
+  equal(expired.videos[0].id, 'warmAAAAAAA');
+
+  count = 0;
+  const fresh = { videos: [{ id: 'freshAAAAAA', title: 'Warm up', channel: 'X', duration: 10 }], at: Date.now() - 60 * 1000, pending: null };
+  const cached = fakeResponse();
+  await handleYoutubeWarmups(null, cached, extract, fresh);
+  equal(count, 0);
+  deepStrictEqual(cached.body.results.map(video => video.id), ['freshAAAAAA']);
+});
+
+test('YouTube warmups report missing yt-dlp, timeouts and failures without caching them', async () => {
+  const cache = {};
+  let count = 0;
+  const missing = fakeResponse();
+  await handleYoutubeWarmups(null, missing, async () => {
+    count += 1;
+    throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+  }, cache);
+  equal(missing.status, 503);
+  equal(typeof missing.body.error, 'string');
+
+  const timeout = fakeResponse();
+  await handleYoutubeWarmups(null, timeout, async () => {
+    count += 1;
+    throw Object.assign(new Error('slow'), { statusCode: 504 });
+  }, cache);
+  equal(timeout.status, 504);
+
+  const failed = fakeResponse();
+  await handleYoutubeWarmups(null, failed, async () => { count += 1; throw new Error('boom'); }, cache);
+  equal(failed.status, 502);
+
+  const badJson = fakeResponse();
+  await handleYoutubeWarmups(null, badJson, async () => { count += 1; return 'not json'; }, cache);
+  equal(badJson.status, 502);
+  equal(cache.videos ?? null, null);
+  equal(cache.pending, null);
+
+  const retried = fakeResponse();
+  await handleYoutubeWarmups(null, retried, async () => { count += 1; return warmupPlaylist; }, cache);
+  equal(count, 5);
+  equal(retried.status, 200);
+  equal(retried.body.results.length, 4);
 });
 
 test('parses watch, short, shorts, music and bare-id youtube references', () => {

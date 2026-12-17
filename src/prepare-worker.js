@@ -1,4 +1,5 @@
-import { createReferencePitchDetector } from './reference-pitch.js';
+import { trackPitch } from './pitch-tracker.js';
+import { createReferenceCandidateDetector } from './reference-pitch.js';
 import { FRAME_SECONDS } from './scoring.js';
 
 const ANALYSIS_SAMPLE_RATE = 12000;
@@ -66,7 +67,7 @@ export function prepareReference({ samples, sampleRate, duration }, onProgress =
   const audioSeconds = Math.min(duration, samples.length / sampleRate);
   const analysisSampleRate = Math.min(sampleRate, ANALYSIS_SAMPLE_RATE);
   const reduced = removeRumble(downsample(samples, sampleRate, analysisSampleRate), analysisSampleRate);
-  const detectPitch = createReferencePitchDetector(analysisSampleRate);
+  const detectCandidates = createReferenceCandidateDetector(analysisSampleRate);
   const levelRadius = Math.max(1, Math.round(LEVEL_WINDOW_SECONDS * analysisSampleRate / 2));
   const totalFrames = Math.ceil(audioSeconds / FRAME_SECONDS);
   const candidates = new Array(totalFrames).fill(null);
@@ -78,7 +79,7 @@ export function prepareReference({ samples, sampleRate, duration }, onProgress =
     if (center >= audioSeconds) break;
     const sampleIndex = Math.round(center * analysisSampleRate);
     energies[index] = meanSquare(reduced, sampleIndex, levelRadius);
-    candidates[index] = detectPitch(reduced, sampleIndex);
+    candidates[index] = detectCandidates(reduced, sampleIndex);
 
     const now = performance.now();
     if (now - lastUpdate >= 100) {
@@ -87,20 +88,21 @@ export function prepareReference({ samples, sampleRate, duration }, onProgress =
     }
   }
 
-  const audibleCandidates = candidates.map((pitch, index) => {
-    if (pitch === null) return null;
+  const audibleCandidates = candidates.map((frame, index) => {
+    if (!frame?.length) return null;
     // Reject quiet tails and periodic background relative to nearby audio.
     let peak = 0;
     const start = Math.max(0, index - LEVEL_NEIGHBORHOOD_FRAMES);
     const end = Math.min(totalFrames - 1, index + LEVEL_NEIGHBORHOOD_FRAMES);
     for (let neighbor = start; neighbor <= end; neighbor += 1) peak = Math.max(peak, energies[neighbor]);
-    return energies[index] >= peak * MINIMUM_LOCAL_ENERGY_RATIO ? pitch : null;
+    return energies[index] >= peak * MINIMUM_LOCAL_ENERGY_RATIO ? frame : null;
   });
+  const tracked = trackPitch(audibleCandidates);
 
   let targetFrames = 0;
-  const targets = audibleCandidates.map((pitch, index) => {
+  const targets = tracked.map((pitch, index) => {
     if (pitch === null) return null;
-    if (!hasNearbyPitch(pitch, audibleCandidates[index - 1]) && !hasNearbyPitch(pitch, audibleCandidates[index + 1])) return null;
+    if (!hasNearbyPitch(pitch, tracked[index - 1]) && !hasNearbyPitch(pitch, tracked[index + 1])) return null;
     targetFrames += 1;
     return pitch;
   });

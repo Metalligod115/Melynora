@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { classifyMicFrame, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { pitchName } from './scoring.js';
 import { estimateVoiceType, VOICE_TYPES } from './voice-type.js';
@@ -118,7 +119,10 @@ export default function VocalRange({ onStart }) {
   }
 
   return <dialog ref={dialog} className={`range-dialog${phase === 'result' ? ' range-dialog-result' : ''}`} aria-labelledby="range-title" onClose={stop}>
-    <h2 id="range-title">{phase === 'result' ? 'Your vocal range' : 'Vocal range test'}</h2>
+    <div className="dialog-heading">
+      <h2 id="range-title">{phase === 'result' ? 'Your vocal range' : 'Vocal range test'}</h2>
+      <button className="icon-button" type="button" aria-label="Close" onClick={() => dialog.current.close()}><X /></button>
+    </div>
     {phase === 'ready' || phase === 'connecting' ? <p>Find a quiet place, then sing your lowest and highest comfortable notes. Hold each note steady and capture it. Avoid straining your voice.</p>
       : phase === 'result' ? <>
         <div className="range-summary">
@@ -129,7 +133,7 @@ export default function VocalRange({ onStart }) {
         <RangeChart low={low} high={high} />
         <div className="singer-comparison">
           <h3>Similar singers</h3>
-          <p>Only singers whose low and high notes are within a few semitones of yours are shown. Ranges come from each singer's officially published songs — their working range, not one-off extreme notes — so they compare like-for-like with the comfortable notes you just sang.</p>
+          <p>These singers’ low and high notes are within a few semitones of yours. We compare your comfortable notes with their working ranges in published songs, excluding one-off extreme notes.</p>
           {findSimilarSingers(Math.round(69 + 12 * Math.log2(low / 440)), Math.round(69 + 12 * Math.log2(high / 440))).length ? <RangeChart low={low} high={high} singers /> : <p>No singer in our selection has a working range this close to yours yet.</p>}
           <p>Ranges are approximate and vary by source. <a href="https://findkaraoke.net/vocal-ranges/singers" target="_blank" rel="noopener noreferrer">Singer range source (official sheet music)</a></p>
         </div>
@@ -151,7 +155,7 @@ export default function VocalRange({ onStart }) {
     {(phase === 'low' || phase === 'high') && <p className="range-reading" aria-live="polite">{reading ? pitchName(reading) : 'Listening for a steady note…'}</p>}
     {message && <p role="status">{message}</p>}
     <div className="actions">
-      <button type="button" className="button quiet" onClick={() => dialog.current.close()}>Close</button>
+      {phase === 'result' && <button type="button" className="button quiet" onClick={() => dialog.current.close()}>Close</button>}
       {(phase === 'ready' || phase === 'result') && <button type="button" className="button primary" onClick={start}>{phase === 'result' ? 'Try again' : 'Start test'}</button>}
       {(phase === 'low' || phase === 'high') && <button type="button" className="button primary" disabled={!reading} onClick={capture}>Capture {phase} note</button>}
     </div>

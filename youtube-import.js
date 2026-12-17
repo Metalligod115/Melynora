@@ -565,6 +565,50 @@ export async function handleYoutubeSearch(request, response, extract = runYtDlp)
   }
 }
 
+// Recommended warmups come from one fixed channel, so the list is fetched once
+// and reused for a while instead of hitting YouTube every time the dialog opens.
+const WARMUP_CHANNEL_URL = 'https://www.youtube.com/@Jacobsvocalacademy/videos';
+const WARMUP_CACHE_MS = 12 * 60 * 60 * 1000;
+const WARMUP_TITLE = /\bwarm[\s-]?ups?\b/i;
+const warmupCache = { videos: null, at: 0, pending: null };
+
+async function fetchWarmups(extract) {
+  const output = await extract([
+    '--ignore-config', '--flat-playlist', '--dump-single-json', '--playlist-end', '400', '--', WARMUP_CHANNEL_URL,
+  ], 60_000);
+  const playlist = JSON.parse(output);
+  const channel = playlist.channel || playlist.uploader || '';
+  const seen = new Set();
+  const videos = [];
+  for (const entry of playlist.entries ?? []) {
+    const id = entry?.id;
+    if (!id || youtubeVideoId(id) !== id || seen.has(id) || !WARMUP_TITLE.test(entry.title ?? '')) continue;
+    if (entry.is_live || ['is_live', 'is_upcoming'].includes(entry.live_status) || entry.duration > MAX_IMPORT_SECONDS) continue;
+    seen.add(id);
+    videos.push({
+      id, title: entry.title, channel: entry.channel || entry.uploader || channel,
+      duration: entry.duration > 0 ? Math.round(entry.duration) : null,
+    });
+  }
+  return videos;
+}
+
+export async function handleYoutubeWarmups(request, response, extract = runYtDlp, cache = warmupCache) {
+  try {
+    if (!cache.videos || Date.now() - cache.at > WARMUP_CACHE_MS) {
+      // Concurrent requests share one yt-dlp run.
+      cache.pending ??= fetchWarmups(extract).finally(() => { cache.pending = null; });
+      const videos = await cache.pending;
+      if (cache.videos !== videos) Object.assign(cache, { videos, at: Date.now() });
+    }
+    sendJson(response, 200, { results: cache.videos });
+  } catch (error) {
+    if (error.code === 'ENOENT') return sendJson(response, 503, { error: 'Vocal warmups require yt-dlp on the server.' });
+    if (error.statusCode === 504) return sendJson(response, 504, { error: 'Loading vocal warmups timed out.' });
+    sendJson(response, 502, { error: 'Could not load vocal warmups.' });
+  }
+}
+
 export async function handleYoutubeImport(request, response, extract = runYtDlp) {
   const payload = await readJsonBody(request, response);
   if (payload === null) return;

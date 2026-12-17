@@ -1,5 +1,6 @@
 import { useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { Search, X } from 'lucide-react';
 import { deleteSongEntry, readHistory } from './history.js';
 import { MAX_AUDIO_BYTES } from './preparation.js';
 
@@ -65,6 +66,7 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
       setLyricResults([]);
       setLyricStatus('');
       lyricsDialog.current.showModal();
+      lyricsDialog.current.querySelector('input').focus();
     },
     resetUpload,
   }));
@@ -253,13 +255,13 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
             <select id="source-type" value={sourceType} disabled={importing} onChange={(event) => updateSourceType(event.target.value)}>
               <option value="mix">Full song mix</option>
               <option value="lead">Isolated lead vocal</option>
-              <option value="split">Accompaniment with separate lead vocal</option>
+              <option value="split">Backing track + lead vocal</option>
               <option value="psarc">Rocksmith PSARC</option>
             </select>
           </label>
           <label className={activeField === 'song' ? 'file-drop is-dragging' : 'file-drop'} data-file-drop="song">
             <span id="song-file-label">{psarc ? 'PSARC file' : split ? 'Accompaniment file' : 'Audio file'}</span>
-            <span className="file-drop-hint" id="song-file-hint">{psarc ? 'Drop a .psarc file here or choose a file.' : 'Drop an audio file here or choose a file.'}</span>
+            <span className="file-drop-hint" id="song-file-hint">{psarc ? 'Drop a .psarc file here.' : 'Drop audio here or browse.'}</span>
             <input
               key={psarc ? 'psarc' : 'audio'}
               id="song-file"
@@ -279,7 +281,7 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
             hidden={!split}
           >
             <span id="lead-file-label">Lead vocal file</span>
-            <span className="file-drop-hint" id="lead-file-hint">Drop a lead vocal file here or choose a file.</span>
+            <span className="file-drop-hint" id="lead-file-hint">Drop a lead vocal here or browse.</span>
             <input
               id="lead-file"
               type="file"
@@ -297,7 +299,7 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
               type="file"
               accept=".lrc,.srt,.vtt,.txt,text/plain"
             />
-            <span className="file-drop-hint">Synced .lrc, .srt or .vtt, or plain text lines. Shown scrolling under the timeline as the song plays.</span>
+            <span className="file-drop-hint">Use .lrc, .srt, .vtt or plain text for scrolling lyrics.</span>
           </label>
           <div>
             <p className="upload-drop-error" id="upload-drop-error" role="status">{uploadError}</p>
@@ -312,22 +314,23 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
       </dialog>
 
       <dialog id="lyrics-dialog" aria-labelledby="lyrics-title" ref={lyricsDialog} onClose={closeLyrics}>
-        <form className="lyrics-search" onSubmit={searchLyrics}>
+        <div className="dialog-heading">
           <h2 id="lyrics-title">Find lyrics</h2>
-          <p>Searched from this file's name. Pick the result that matches the recording.</p>
-          <label>
-            Song or artist
-            <input
-              type="search"
-              maxLength={200}
-              value={lyricsQuery}
-              disabled={lyricBusy}
-              onChange={(event) => setLyricsQuery(event.target.value)}
-            />
-          </label>
-          <div className="actions">
-            <button className="button secondary" type="submit" disabled={lyricBusy || !lyricsQuery.trim()}>Search</button>
-          </div>
+          <button className="icon-button" type="button" aria-label="Close" onClick={() => lyricsDialog.current.close()}><X /></button>
+        </div>
+        <form className="lyrics-search" onSubmit={searchLyrics}>
+          <input
+            type="search"
+            aria-label="Song or artist"
+            placeholder="Song or artist"
+            maxLength={200}
+            value={lyricsQuery}
+            disabled={lyricBusy}
+            onChange={(event) => setLyricsQuery(event.target.value)}
+          />
+          <button className="button primary" type="submit" disabled={lyricBusy || !lyricsQuery.trim()}><Search />Search</button>
+        </form>
+        <div className="lyric-matches">
           <p role="status">{lyricStatus}</p>
           {lyricResults.length > 0 && (
             <ul className="lyrics-results" aria-label="Lyrics results">
@@ -341,15 +344,15 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
               ))}
             </ul>
           )}
-          <div className="actions">
-            <button className="button secondary" type="button" onClick={() => lyricsDialog.current.close()}>Close</button>
-          </div>
-        </form>
+        </div>
       </dialog>
 
       <dialog id="history-dialog" aria-labelledby="history-title" ref={historyDialog}>
-        <h2 id="history-title">Score history</h2>
-        <p>History is stored in this browser and can be cleared by browser settings. Re-upload the same audio file to use it again.</p>
+        <div className="dialog-heading">
+          <h2 id="history-title">Score history</h2>
+          <button className="icon-button" type="button" aria-label="Close" onClick={() => historyDialog.current.close()}><X /></button>
+        </div>
+        <p>This browser saves your scores and flags until you clear them. Upload the same track to practice it again.</p>
         <div id="history-list">
           {history.length ? history.map(([id, entry]) => (
             <article key={id} className="history-entry">
@@ -357,29 +360,32 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
               {entry.results.map((result, index) => {
                 const score = result.score === null ? 'Score withheld' : `${result.score} / 100`;
                 return (
-                  <p key={`${result.date}-${index}`}>
-                    {new Date(result.date).toLocaleString()} · {score} · {Math.round(result.coverage * 100)}% assessable
-                  </p>
+                  <div className="history-score" key={`${result.date}-${index}`}>
+                    <div>
+                      <time dateTime={result.date}>{new Date(result.date).toLocaleString()}</time>
+                      <p>{Math.round(result.coverage * 100)}% assessable</p>
+                    </div>
+                    <strong>{score}</strong>
+                  </div>
                 );
               })}
-              <p>
-                {deleteErrors.has(id) ? 'This browser could not delete the entry.'
-                  : `${entry.flags.length} target ${entry.flags.length === 1 ? 'flag' : 'flags'}`}
-              </p>
-              <button
-                type="button"
-                className="button quiet"
-                aria-label={`Delete entry for ${entry.title}`}
-                onClick={() => removeHistoryEntry(id, entry.title)}
-              >
-                Delete entry
-              </button>
+              <div className="history-actions">
+                <p>
+                  {deleteErrors.has(id) ? 'This browser could not delete the entry.'
+                    : `${entry.flags.length} target ${entry.flags.length === 1 ? 'flag' : 'flags'}`}
+                </p>
+                <button
+                  type="button"
+                  className="button quiet"
+                  aria-label={`Delete entry for ${entry.title}`}
+                  onClick={() => removeHistoryEntry(id, entry.title)}
+                >
+                  Delete entry
+                </button>
+              </div>
             </article>
           )) : 'No results or target flags yet.'}
         </div>
-        <form method="dialog" className="actions">
-          <button className="button secondary" type="submit">Close</button>
-        </form>
       </dialog>
 
       <audio id="main-audio" preload="auto" />

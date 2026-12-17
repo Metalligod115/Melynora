@@ -72,6 +72,19 @@ test('serves the Vite build locally', { timeout: 5000 }, async (t) => {
   const css = await fetch(`${address}${styles}`);
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /^text\/css\b/);
+  const font = assetPath('dm-sans-latin-wght-normal', 'woff2');
+  assert.ok((await css.text()).includes(font));
+  for (const [url, contentType] of [
+    [font, 'font/woff2'],
+    [assetPath('singer', 'webp'), 'image/webp'],
+    [assetPath('melynora', 'svg'), 'image/svg+xml'],
+    [assetPath('evening-light', 'svg'), 'image/svg+xml'],
+  ]) {
+    const asset = await fetch(`${address}${url}`);
+    assert.equal(asset.status, 200, url);
+    assert.equal(asset.headers.get('content-type'), contentType);
+    assert.ok((await asset.arrayBuffer()).byteLength > 0);
+  }
   assert.equal((await fetch(address, { method: 'POST', body: 'audio' })).status, 405);
   assert.equal((await fetch(`${address}/package.json`)).status, 404);
   assert.equal((await fetch(`${address}/assets/unknown.js`)).status, 404);
@@ -138,6 +151,11 @@ test('youtube import validates urls and reports a missing yt-dlp clearly', { tim
   assert.equal((await search('   ')).status, 400);
   assert.equal((await search('a'.repeat(201))).status, 400);
   assert.equal((await search('Artist song')).status, 503);
+  // YTDLP_PATH points at a missing binary, so warmups fail fast with ENOENT.
+  assert.equal((await fetch(`${address}/api/youtube/warmups`)).status, 405);
+  const warmups = await fetch(`${address}/api/youtube/warmups`, { method: 'POST' });
+  assert.equal(warmups.status, 503);
+  assert.match((await warmups.json()).error, /yt-dlp/);
   // Lyrics are searched on request only; these checks stay off the network.
   const lyricsPost = (path, body) => fetch(`${address}/api/lyrics/${path}`, {
     method: 'POST',

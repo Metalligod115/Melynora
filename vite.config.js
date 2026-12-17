@@ -2,7 +2,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { handlePsarcImport } from './psarc-import.js';
-import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch } from './youtube-import.js';
+import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch, handleYoutubeWarmups } from './youtube-import.js';
 
 function importEndpointsPlugin() {
   return {
@@ -18,6 +18,7 @@ function importEndpointsPlugin() {
       };
       // Register specific routes before the /api/youtube prefix.
       server.middlewares.use('/api/youtube/search', handler(handleYoutubeSearch));
+      server.middlewares.use('/api/youtube/warmups', handler(handleYoutubeWarmups));
       server.middlewares.use('/api/psarc', handler(handlePsarcImport));
       server.middlewares.use('/api/lyrics/sync', handler(handleLyricsSync));
       server.middlewares.use('/api/lyrics/search', handler(handleLyricsSearch));

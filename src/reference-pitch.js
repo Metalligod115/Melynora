@@ -3,10 +3,25 @@ const HIGHEST_HZ = 1200;
 const COMPARISON_SECONDS = 0.024;
 const MINIMUM_RMS = 0.00015;
 const MINIMUM_CORRELATION = 0.68;
+// Weaker peaks are kept as candidates for the tracker, which can recover a
+// lead partly masked by accompaniment when its neighbors agree.
+const CANDIDATE_CORRELATION = 0.45;
+const MAXIMUM_CANDIDATES = 6;
 const LONGER_PERIOD_PENALTY = 0.11;
 const RANGE_TOLERANCE = 2 ** (5 / 1200);
 
+// Returns the single best pitch for a frame, or null when no period is clear.
 export function createReferencePitchDetector(sampleRate) {
+  const detectCandidates = createReferenceCandidateDetector(sampleRate);
+  return function detect(samples, center) {
+    return detectCandidates(samples, center).find(({ clarity }) => clarity >= MINIMUM_CORRELATION)?.hz ?? null;
+  };
+}
+
+// Returns every plausible period in a frame, best first, as
+// { hz, clarity, cost }. Lower cost is better; it already includes the
+// preference for shorter periods when multiples fit equally well.
+export function createReferenceCandidateDetector(sampleRate) {
   const lagRate = 2 * sampleRate;
   const minimumLag = Math.max(4, Math.floor(lagRate / HIGHEST_HZ));
   const maximumLag = Math.ceil(lagRate / LOWEST_HZ);
@@ -19,7 +34,7 @@ export function createReferencePitchDetector(sampleRate) {
     // support grows by one period for low voices without delaying their pitch.
     const radius = Math.min(center, samples.length - center);
     const lastLag = Math.min(maximumLag, 2 * (comparisonLength - 2), 2 * radius - 2);
-    if (lastLag <= minimumLag) return null;
+    if (lastLag <= minimumLag) return [];
 
     // Include the neighboring even sample at the edge for half-sample lags.
     const lagSpan = Math.ceil((lastLag + 1) / 2) + 1;
@@ -72,13 +87,12 @@ export function createReferencePitchDetector(sampleRate) {
         : 0;
     }
 
-    let bestHz = null;
-    let bestScore = -Infinity;
+    const candidates = [];
     for (let lag = minimumLag; lag <= lastLag; lag += 1) {
       const left = correlations[lag - 1];
       const peak = correlations[lag];
       const right = correlations[lag + 1];
-      if (peak < MINIMUM_CORRELATION || peak < left || peak <= right) continue;
+      if (peak < CANDIDATE_CORRELATION || peak < left || peak <= right) continue;
 
       const curvature = 2 * peak - left - right;
       const offset = (right - left) / (2 * curvature);
@@ -89,12 +103,11 @@ export function createReferencePitchDetector(sampleRate) {
       const clarity = Math.min(1, peak + curvature * offset * offset / 2);
       // Favor a shorter period when multiples fit equally well, while allowing
       // a longer period to win when it explains a weak fundamental.
-      const score = -Math.sqrt(1 - clarity) - LONGER_PERIOD_PENALTY * Math.log2(period / minimumLag);
-      if (score > bestScore) {
-        bestScore = score;
-        bestHz = Math.max(LOWEST_HZ, Math.min(HIGHEST_HZ, hz));
-      }
+      const cost = Math.sqrt(1 - clarity) + LONGER_PERIOD_PENALTY * Math.log2(period / minimumLag);
+      candidates.push({ hz: Math.max(LOWEST_HZ, Math.min(HIGHEST_HZ, hz)), clarity, cost });
     }
-    return bestHz;
+    candidates.sort((a, b) => a.cost - b.cost);
+    if (candidates.length > MAXIMUM_CANDIDATES) candidates.length = MAXIMUM_CANDIDATES;
+    return candidates;
   };
 }

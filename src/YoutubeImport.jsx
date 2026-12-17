@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
 import { clearYoutubeHistory, readYoutubeHistory, rememberYoutubeVideo } from './youtube-history.js';
 import { cacheYoutubeAudio, clearCachedYoutubeAudio, pruneYoutubeAudio, readCachedYoutubeAudio } from './youtube-cache.js';
 
@@ -60,8 +61,40 @@ export default function YoutubeImport({ onImport }) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState(readYoutubeHistory);
+  const dialog = useRef(null);
+  const search = useRef(null);
   const request = useRef(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // Recommended warm-ups load on first open, independently of search/import requests.
+  const [warmups, setWarmups] = useState({ status: 'idle', videos: [] });
+  const warmupRequest = useRef(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    warmupRequest.current?.abort();
+  }, []);
+
+  async function loadWarmups() {
+    // Fetch once per page load; a failed attempt is retried on the next open.
+    if (warmupRequest.current || warmups.status === 'ready') return;
+    const controller = new AbortController();
+    warmupRequest.current = controller;
+    setWarmups(current => ({ ...current, status: 'loading' }));
+    try {
+      const response = await fetch('/api/youtube/warmups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: controller.signal,
+      });
+      const data = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!response.ok || !Array.isArray(data?.results)) throw new Error(data?.error || 'Warm-ups are unavailable.');
+      setWarmups({ status: 'ready', videos: data.results });
+    } catch {
+      if (!controller.signal.aborted) setWarmups({ status: 'error', videos: [] });
+    } finally {
+      if (warmupRequest.current === controller) warmupRequest.current = null;
+    }
+  }
 
   async function run(video) {
     if (busy || (!video && !query.trim())) return;
@@ -72,6 +105,7 @@ export default function YoutubeImport({ onImport }) {
       if (video) {
         // Reuse audio already saved in this browser; only download when it is missing.
         const cached = await readCachedYoutubeAudio(video.id);
+        if (controller.signal.aborted) return;
         let selection;
         if (cached) {
           setStatus(`Opening saved audio for ${video.title}…`);
@@ -83,6 +117,7 @@ export default function YoutubeImport({ onImport }) {
           void cacheYoutubeAudio(video.id, { title: selection.title, file: selection.file });
         }
         if (controller.signal.aborted) return;
+        dialog.current.close();
         onImport(selection);
         const next = rememberYoutubeVideo(video);
         setHistory(next);
@@ -99,6 +134,7 @@ export default function YoutubeImport({ onImport }) {
           signal: controller.signal,
         });
         const data = await response.json().catch(() => null);
+        if (controller.signal.aborted) return;
         if (!response.ok || !Array.isArray(data?.results)) {
           throw new Error(data?.error || 'YouTube search is unavailable. Restart the server and try again.');
         }
@@ -111,7 +147,10 @@ export default function YoutubeImport({ onImport }) {
         setStatus(error instanceof TypeError ? 'Could not reach the server. Please try again.' : error.message);
       }
     } finally {
-      setBusy(false);
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -120,27 +159,71 @@ export default function YoutubeImport({ onImport }) {
     setStatus('');
   }
 
+  const showRecent = history.length > 0;
+  const showWarmups = warmups.status !== 'idle' && !(warmups.status === 'ready' && warmups.videos.length === 0);
+
+  function closeSearch() {
+    request.current?.abort();
+    request.current = null;
+    setBusy(false);
+    clearResults();
+  }
+
   return (
-    <form className="youtube-import" onSubmit={event => { event.preventDefault(); run(); }}>
-      <input type="search" aria-label="Song or artist" placeholder="Song or artist" maxLength={200}
-        value={query} disabled={busy} onChange={event => { setQuery(event.target.value); clearResults(); }} />
-      <button className="button secondary" disabled={busy || !query.trim()}>Search YouTube</button>
-      <p className="youtube-status" role="status">{status}</p>
-      {results.length > 0 && !busy && (
-        <>
-          <VideoList label="YouTube results" videos={results} onPick={run} />
-          <button className="button quiet" type="button" onClick={clearResults}>Close results</button>
-        </>
-      )}
-      {results.length === 0 && !busy && history.length > 0 && (
-        <section className="youtube-recent" aria-label="Recently imported">
-          <div className="youtube-recent-heading">
-            <span>Recent imports</span>
-            <button className="button quiet" type="button" onClick={() => { void clearCachedYoutubeAudio(); setHistory(clearYoutubeHistory()); }}>Clear history</button>
+    <>
+      <button className="button secondary" type="button" aria-haspopup="dialog" onClick={() => {
+        dialog.current.showModal();
+        search.current.focus();
+        void loadWarmups();
+      }}>
+        <svg className="video-icon" viewBox="0 0 24 18" aria-hidden="true">
+          <rect width="24" height="17" y=".5" rx="5" fill="#ff505c" />
+          <path d="M10 5.4v7.2L16 9Z" fill="white" />
+        </svg>
+        Search YouTube
+      </button>
+      <dialog ref={dialog} aria-labelledby="youtube-title" onClose={closeSearch}>
+        <div className="dialog-heading">
+          <h2 id="youtube-title">Search YouTube</h2>
+          <button className="icon-button" type="button" aria-label="Close" onClick={() => dialog.current.close()}><X /></button>
+        </div>
+        <form className="youtube-import" onSubmit={event => { event.preventDefault(); run(); }}>
+          <input ref={search} type="search" aria-label="Song or artist" placeholder="Song or artist" maxLength={200}
+            value={query} disabled={busy} onChange={event => { setQuery(event.target.value); clearResults(); }} />
+          <button className="button primary" disabled={busy || !query.trim()}><Search />Search</button>
+        </form>
+        <p className="youtube-hint">Use videos you own or have permission to download. Up to 15 minutes and 100 MB.</p>
+        <p className="youtube-status" role="status">{status}</p>
+        {results.length > 0 && !busy && (
+          <>
+            <VideoList label="YouTube results" videos={results} onPick={run} />
+            <button className="button quiet" type="button" onClick={clearResults}>Close results</button>
+          </>
+        )}
+        {results.length === 0 && !busy && (showRecent || showWarmups) && (
+          <div className={`youtube-suggestions${showRecent && showWarmups ? ' two-up' : ''}`}>
+            {showRecent && (
+              <section className="youtube-recent" aria-label="Recently imported">
+                <div className="youtube-recent-heading">
+                  <span>Recent imports</span>
+                  <button className="button quiet" type="button" onClick={() => { void clearCachedYoutubeAudio(); setHistory(clearYoutubeHistory()); }}>Clear history</button>
+                </div>
+                <VideoList label="Recently imported videos" videos={history} onPick={run} />
+              </section>
+            )}
+            {showWarmups && (
+              <section className="youtube-warmups" aria-label="Recommended vocal warmups">
+                <div className="youtube-recent-heading">
+                  <span>Recommended vocal warmups</span>
+                </div>
+                {warmups.status === 'ready'
+                  ? <VideoList label="Recommended vocal warmup videos" videos={warmups.videos} onPick={run} />
+                  : <p className="youtube-muted">{warmups.status === 'error' ? 'Couldn’t load warmups.' : 'Loading warmups…'}</p>}
+              </section>
+            )}
           </div>
-          <VideoList label="Recently imported videos" videos={history} onPick={run} />
-        </section>
-      )}
-    </form>
+        )}
+      </dialog>
+    </>
   );
 }

@@ -2,8 +2,8 @@ import { comparePitch, FRAME_SECONDS, pitchName } from './scoring.js';
 
 const toNote = (hz) => 69 + 12 * Math.log2(hz / 440);
 
-export const TIMELINE_PLOT_LEFT = 35;
-export const TIMELINE_PLOT_RIGHT_INSET = 12;
+export const TIMELINE_PLOT_LEFT = 42;
+export const TIMELINE_PLOT_RIGHT_INSET = 18;
 
 // The slice of the song currently drawn: snippetLength seconds (or the whole
 // song when shorter), centered on the playhead and clamped to the ends.
@@ -73,32 +73,41 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   const [low, high] = visibleTargets.some(Boolean) ? pitchRange(visibleTargets) : range;
   const left = TIMELINE_PLOT_LEFT;
   const right = width - TIMELINE_PLOT_RIGHT_INSET;
-  const top = 15;
-  const bottom = height - 22;
+  const compact = width < 460;
+  const top = 20;
+  const bottom = height - 31;
   const x = (seconds) => left + Math.min(1, Math.max(0, (seconds - windowStart) / windowLength)) * (right - left);
   const y = (note) => bottom - (note - low) / (high - low) * (bottom - top);
-  context.font = '11px system-ui';
+  context.font = '500 11px "DM Sans Variable", system-ui';
+  context.textAlign = 'right';
+  context.textBaseline = 'middle';
 
   if (loop) {
-    context.fillStyle = '#24233a';
+    context.fillStyle = '#28223a';
     context.fillRect(x(loop.start), top, x(loop.end) - x(loop.start), bottom - top);
   }
-  const gridStep = Math.max(2, Math.ceil((high - low) / 7));
-  for (let note = low; note <= high; note += gridStep) {
-    const row = y(note);
-    context.fillStyle = '#292c36';
+  let previousRow = Infinity;
+  for (let note = low; note <= high; note++) {
+    const row = Math.round(y(note));
+    const label = pitchName(440 * 2 ** ((note - 69) / 12));
+    if (label.includes('♯') || previousRow - row < 12) continue;
+    previousRow = row;
+    context.fillStyle = '#292935';
     context.fillRect(left, row, right - left, 1);
-    context.fillStyle = '#a9acb8';
-    context.fillText(pitchName(440 * 2 ** ((note - 69) / 12)), 8, row + 4);
+    context.fillStyle = '#a3a2b7';
+    context.fillText(label, left - 11, row);
   }
-  for (let index = 0; index <= 8; index += 1) {
-    const column = left + (right - left) * index / 8;
-    context.fillStyle = '#292c36';
+  const divisions = windowLength === 5 ? 5 : compact ? 4 : 6;
+  context.textAlign = 'center';
+  for (let index = 0; index <= divisions; index++) {
+    const column = Math.round(left + (right - left) * index / divisions);
+    context.fillStyle = '#24242f';
     context.fillRect(column, top, 1, bottom - top);
-    if (duration && index % 2 === 0) {
-      context.fillStyle = '#a9acb8';
-      context.textAlign = index === 8 ? 'right' : 'left';
-      context.fillText(`${Number((windowStart + windowLength * index / 8).toFixed(1))}s`, column, bottom + 15);
+    if (duration) {
+      context.fillStyle = '#a3a2b7';
+      const seconds = windowStart + windowLength * index / divisions;
+      const label = `${Number(seconds.toFixed(1))}s`;
+      context.fillText(label, Math.min(column, width - 6 - context.measureText(label).width / 2), bottom + 16);
     }
   }
 
@@ -125,12 +134,15 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
         continue;
       }
       const point = { x: x((index + step / 2) * FRAME_SECONDS), y: y(note) };
-      if (!previous) context.moveTo(x(index * FRAME_SECONDS), point.y);
+      const startX = x(index * FRAME_SECONDS);
+      if (!previous) context.moveTo(startX, point.y);
       else context.quadraticCurveTo(previous.x, previous.y, (previous.x + point.x) / 2, (previous.y + point.y) / 2);
       previous = point;
       const labeledPoint = { ...point, note };
       if (!segment) {
-        segment = { start: labeledPoint, end: labeledPoint };
+        // The stroke begins at the frame's leading edge, not the sample midpoint,
+        // so the start label is anchored there to line up with the trail.
+        segment = { start: { ...labeledPoint, x: startX }, end: labeledPoint };
         segments.push(segment);
       } else segment.end = labeledPoint;
     }
@@ -144,7 +156,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     const cents = comparePitch(samples[index]?.hz, target);
     return cents === null ? null : Math.round(toNote(target) + cents / 100);
   };
-  const voiceTrails = drawWave('#d5f78b', voiceNote);
+  const voiceTrails = drawWave('#64dfc1', voiceNote);
   context.save();
   context.beginPath();
   for (let index = firstFrame; index < lastFrame; index += step) {
@@ -156,19 +168,25 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     }
   }
   context.clip();
-  drawWave('#57b9ff', voiceNote);
+  drawWave('#8dffec', voiceNote);
   context.restore();
   context.restore();
   if (showNoteLabels) {
     context.font = 'bold 11px system-ui';
-    context.textAlign = 'left';
-    for (const [trails, color, offset] of [[referenceTrails, '#beb0ff', -7], [voiceTrails, '#d5f78b', 14]]) {
+    // Start labels are left-aligned so their left edge sits on the trail's first
+    // sample; end labels are right-aligned so their right edge sits on its last.
+    for (const [trails, color, offset] of [[referenceTrails, '#beb0ff', -7], [voiceTrails, '#64dfc1', 14]]) {
       for (const { start, end } of trails) {
-        const points = Math.round(start.note) === Math.round(end.note) ? [start] : [start, end];
-        for (const point of points) {
+        const sameNote = Math.round(start.note) === Math.round(end.note);
+        const labels = sameNote ? [[start, 'left']] : [[start, 'left'], [end, 'right']];
+        for (const [point, align] of labels) {
           const label = pitchName(440 * 2 ** ((point.note - 69) / 12));
-          const labelX = Math.max(left, Math.min(right - context.measureText(label).width, point.x + 4));
+          const labelWidth = context.measureText(label).width;
+          const labelX = align === 'left'
+            ? Math.max(left, Math.min(right - labelWidth, point.x))
+            : Math.min(right, Math.max(left + labelWidth, point.x));
           const labelY = Math.max(top + 10, Math.min(bottom, point.y + offset));
+          context.textAlign = align;
           context.fillStyle = color;
           context.fillText(label, labelX, labelY);
         }
@@ -176,7 +194,13 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     }
   }
   if (duration) {
-    context.fillStyle = '#e5eccd';
-    context.fillRect(x(time), top, 1.5, bottom - top);
+    const head = Math.round(x(time));
+    context.fillStyle = '#f7f6fc';
+    context.fillRect(head - 1, top, 2, bottom - top);
+    context.beginPath();
+    context.moveTo(head - 6, top - 8);
+    context.lineTo(head + 6, top - 8);
+    context.lineTo(head, top + 1);
+    context.fill();
   }
 }

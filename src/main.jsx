@@ -4,6 +4,7 @@ import PracticePage from './PracticePage.jsx';
 import SessionDialogs from './SessionDialogs.jsx';
 import VocalRange from './VocalRange.jsx';
 import { mountPracticeSession } from './practice-session.js';
+import '@fontsource-variable/dm-sans';
 import './styles.css';
 
 function App({ root }) {

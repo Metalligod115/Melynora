@@ -2,7 +2,8 @@ import { createDemo } from './demo.js';
 import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, listAudioInputs, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
-import { comparePitch, FRAME_SECONDS, pitchName, quantizePitch, SCORING, summarize } from './scoring.js';
+import { comparePitch, FRAME_SECONDS, pitchName, SCORING, summarize } from './scoring.js';
+import { buildReferenceNotes } from './reference-notes.js';
 import { hasTimestamps, hasWordTimings, lineProgress, lyricIndexAt, lyricsSearchQuery, parseLyrics, wordProgress } from './lyrics.js';
 import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
 import { createTransport } from './transport.js';
@@ -12,6 +13,8 @@ const idleMessage = 'The session expired after 30 minutes without interaction. L
 const percent = (ratio) => `${Math.round(ratio * 100)}%`;
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const afterCheck = 'Mic check passed. Headphones help keep playback out of the mic.';
+const DEMO_WINDOW = 12;
+const MIN_WINDOW = 2.5;
 
 export function mountPracticeSession(root, dialogs) {
   const elements = new Map(Array.from(root.querySelectorAll('[id]'), (element) => [element.id, element]));
@@ -19,6 +22,7 @@ export function mountPracticeSession(root, dialogs) {
   const mainAudio = $('main-audio');
   const leadAudio = $('lead-audio');
   const canvas = $('timeline');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const bindings = new AbortController();
   const { signal } = bindings;
 
@@ -42,6 +46,7 @@ export function mountPracticeSession(root, dialogs) {
   let microphone = null;
   let micChecked = false;
   let micAutoBlocked = false; // user turned the mic off or denied permission: don't auto-retry
+  let micOnFirstPlay = false;
   let micCheckFrames = 0;
   let micMessage = '';
   let lastPaint = -Infinity;
@@ -98,11 +103,11 @@ export function mountPracticeSession(root, dialogs) {
     const ready = Boolean(song);
     const practice = mode === 'practice';
     const playing = transport.isPlaying();
+    $('studio').classList.toggle('is-empty', !ready && !loading);
     $('practice').setAttribute('aria-pressed', practice);
     $('sing').setAttribute('aria-pressed', !practice);
-    $('mode-description').textContent = practice
-      ? 'Listen or repeat a section. Enable the mic for live feedback.'
-      : 'Check your mic before singing through the song for a pitch score.';
+    $('mode-description').hidden = practice;
+    $('mode-description').textContent = 'Check your mic, then sing the whole song for a pitch score.';
     $('practice-controls').hidden = !practice;
     $('end-session').disabled = !ready && !loading;
     $('position').disabled = !canScrubTimeline({ ready, scoredRun });
@@ -113,7 +118,15 @@ export function mountPracticeSession(root, dialogs) {
     $('lead-volume').disabled = !song?.hasLead;
     $('export').disabled = !ready;
     $('play').disabled = !ready || (!practice && !playing && (!canScore() || !micChecked));
-    $('play').textContent = playing ? 'Ⅱ Pause' : '▶ Play';
+    $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    $('play').classList.toggle('is-playing', playing);
+    $('start-practice').disabled = Boolean(loading) || (ready && !practice && !canScore());
+    $('start-practice').classList.toggle('is-playing', playing);
+    $('start-label').textContent = playing ? 'Pause' : !ready ? 'Load demo'
+      : !practice ? (micChecked ? 'Start sing-along' : 'Check microphone')
+      : position > 0 && position < transport.duration ? 'Resume practice' : 'Start practicing';
+    $('song-art').classList.toggle('is-file', !song?.isDemo);
+    updateZoomButtons();
     $('finish').hidden = !scoredRun;
     $('mic-delay').disabled = scoredRun || playing;
     $('mic').disabled = !ready;
@@ -127,34 +140,53 @@ export function mountPracticeSession(root, dialogs) {
     }
     $('mic-device').disabled = !ready;
     const selecting = ready && practice && $('loop').checked;
-    canvas.style.cursor = selecting ? 'crosshair' : '';
-    const hint = $('timeline-hint');
-    if (hint) {
-      hint.textContent = selecting
-        ? 'Drag across the timeline to choose the section to repeat. Scroll to zoom.'
-        : 'Scroll over the timeline to change the visible time range.';
-    }
-    $('mic').textContent = micController ? (microphone ? 'Turn off' : 'Cancel') : 'Enable mic';
-    $('mic-status').textContent = micMessage || 'Headphones help keep playback out of the mic.';
-    $('pitch-caption').textContent = hasReference() ? 'Follow the reference melody as the song plays.'
-      : ready ? 'Load an isolated lead vocal to see a reference melody.' : 'Load audio to start a session.';
+    canvas.classList.toggle('selecting', selecting);
+    canvas.title = $('timeline-hint').textContent = selecting
+      ? 'Drag to choose a section to repeat. Scroll to zoom.'
+      : 'Scroll to zoom or use the zoom buttons.';
+    const micAction = micController ? (microphone ? 'Turn off mic' : 'Cancel mic check') : 'Enable mic';
+    $('mic').setAttribute('aria-label', micAction);
+    $('mic').setAttribute('aria-checked', Boolean(micController));
+    $('mic').title = micAction;
+    $('mic-status').textContent = micMessage || 'Enable your mic for live pitch feedback.';
+    $('pitch-caption').hidden = hasReference() || !ready;
+    $('pitch-caption').textContent = 'Load an isolated lead vocal to see the melody and get pitch feedback.';
+  }
+
+  function fillSlider(input) {
+    input.style.setProperty('--fill', `${100 * input.valueAsNumber / (Number(input.max) || 1)}%`);
   }
 
   function paint() {
     lastPaint = performance.now();
     const duration = transport.duration;
     $('position').value = position;
-    $('time').textContent = `${clock(position)} / ${clock(duration)}`;
-    const target = song?.targets[Math.floor(position / FRAME_SECONDS)];
+    fillSlider($('position'));
+    $('time').textContent = clock(position);
+    $('duration').textContent = clock(duration);
+    const index = Math.floor(position / FRAME_SECONDS);
+    const target = song?.targets[index];
+    // Preview the next entrance during rests without scoring the rest itself.
+    let nextNote = null;
+    if (!target && hasReference()) {
+      const until = Math.min(song.targets.length, Math.ceil(Math.min(position + 3, loop?.end ?? duration) / FRAME_SECONDS));
+      for (let i = index + 1; i < until; i++) {
+        if (song.targets[i]) {
+          nextNote = song.targets[i];
+          break;
+        }
+      }
+    }
     const frame = latest;
-    $('target').textContent = pitchName(target);
+    $('target-label').textContent = nextNote ? 'Next note' : 'Target note';
+    $('target').textContent = pitchName(target || nextNote);
     $('voice').textContent = pitchName(frame?.hz);
     $('flag').disabled = !target;
     let guidance = micChecked ? 'Ready to sing' : 'Ready to listen';
     if (transport.isPlaying()) {
       if (loop && position < loop.start) guidance = 'Lead-in';
-      else if (!target) guidance = 'No target pitch';
-      else if (!micChecked) guidance = 'Mic check needed';
+      else if (!target) guidance = nextNote ? 'Get ready' : 'No target pitch';
+      else if (!micChecked) guidance = micController ? 'Mic check needed' : 'Listening only';
       else if (frame?.status === 'uncertain') guidance = 'Input unclear';
       else if (frame?.status !== 'voiced') guidance = 'Listening';
       else {
@@ -207,24 +239,31 @@ export function mountPracticeSession(root, dialogs) {
     updateLyrics(position, true);
   }
 
-  // Keeps the current lyric line centered in the strip: the list slides so
-  // the active line sits in the middle slot, and each word fills in sync with the audio.
+  // Use the actual row position so long lines can wrap and resizing a phone
+  // doesn't leave the highlighted words outside the lyrics window.
+  function centerLyrics() {
+    if (!currentLyricEl || $('lyrics').hidden) return;
+    const list = $('lyrics-lines');
+    const height = currentLyricEl.offsetHeight;
+    list.parentElement.style.setProperty('--active-height', `${height}px`);
+    const offset = (list.parentElement.clientHeight - height) / 2 - currentLyricEl.offsetTop;
+    list.style.transform = `translateY(${offset}px)`;
+  }
+
   function updateLyrics(time, force = false) {
     const lines = song?.lyrics;
     if (!lines?.length) return;
-    const index = lyricIndexAt(lines, time);
+    const index = Math.max(0, lyricIndexAt(lines, time));
     const list = $('lyrics-lines');
     if (force || index !== currentLyricIndex) {
       clearLyricHighlight(currentLyricEl, currentLyricWords);
       currentLyricIndex = index;
-      currentLyricEl = index >= 0 ? list.children[index] ?? null : null;
+      currentLyricEl = list.children[index] ?? null;
       currentLyricWords = currentLyricEl ? Array.from(currentLyricEl.querySelectorAll('.lyric-word')) : [];
       currentLyricEl?.classList.add('is-current');
-      const lineHeight = list.children[0]?.offsetHeight || 32;
-      const centered = Math.max(0, index);
-      list.style.transform = `translateY(${-(centered - 1) * lineHeight}px)`;
+      centerLyrics();
     }
-    if (currentLyricEl && index >= 0) {
+    if (currentLyricEl) {
       const line = lines[index];
       if (line.words?.length && currentLyricWords.length === line.words.length) {
         for (let i = 0; i < line.words.length; i += 1) {
@@ -302,10 +341,12 @@ export function mountPracticeSession(root, dialogs) {
     select.replaceChildren(...options.map(({ value, label }) => {
       const option = document.createElement('option');
       option.value = value;
-      option.textContent = label;
+      option.textContent = value ? label : 'Default input';
+      option.title = label;
       return option;
     }));
     select.value = options.some((option) => option.value === previous) ? previous : '';
+    select.title = select.selectedOptions[0]?.title ?? '';
   }
 
   async function startMic() {
@@ -351,10 +392,10 @@ export function mountPracticeSession(root, dialogs) {
     return startMic();
   }
 
-  // Microphone on by default: enable it automatically when a song is ready
-  // (and when entering Sing-along), unless the user turned it off or denied
-  // permission earlier in this page session.
+  // The initial demo waits for a gesture so opening the site doesn't prompt
+  // for permission. Explicit imports and Sing-along still enable the mic.
   async function enableMicByDefault() {
+    micOnFirstPlay = false;
     if (!song || micController || micAutoBlocked) return;
     await toggleMic();
   }
@@ -369,9 +410,12 @@ export function mountPracticeSession(root, dialogs) {
     stopMic();
   }
 
-  function endSession(message = 'Upload audio or load the demo to start a new session.') {
+  function endSession(message = 'Choose a track to start a new session.') {
     releaseSession();
     song = null;
+    micOnFirstPlay = false;
+    cancelAnimationFrame(zoomFrame);
+    zoomFrame = 0;
     loop = null;
     dragSelection = null;
     rate = 1;
@@ -388,7 +432,7 @@ export function mountPracticeSession(root, dialogs) {
     currentLyricWords = [];
     $('preparation').textContent = message;
     $('progress').hidden = true;
-    $('try-demo').hidden = false;
+    $('try-demo').hidden = true;
     $('results').hidden = true;
     $('diagnostic-summary').textContent = '';
     $('loop').checked = false;
@@ -411,7 +455,7 @@ export function mountPracticeSession(root, dialogs) {
     idleTimer = setTimeout(() => endSession(idleMessage), SESSION_IDLE_MS);
   }
 
-  async function loadSong({ title, file, leadFile, solo = false, demo = null, lyrics = null }) {
+  async function loadSong({ title, file, leadFile, solo = false, demo = null, lyrics = null }, { deferMic = false } = {}) {
     endSession('Opening audio…');
     const controller = new AbortController();
     const { signal } = controller;
@@ -420,7 +464,6 @@ export function mountPracticeSession(root, dialogs) {
     $('song-title').textContent = title;
     $('progress').value = 0;
     $('progress').hidden = false;
-    $('try-demo').hidden = true;
     renderControls();
     const started = performance.now();
     try {
@@ -444,7 +487,11 @@ export function mountPracticeSession(root, dialogs) {
       }
       signal.throwIfAborted();
       const knownReference = demo ? compareKnownReference(targets, demo.notes, FRAME_SECONDS) : null;
-      targets = targets.map(quantizePitch);
+      // Snap the reference to whole sung notes (on the recording's own tuning)
+      // so vibrato and scoops do not flicker between neighboring semitones.
+      const reference = buildReferenceNotes(targets);
+      targets = reference.targets;
+      if (metrics) Object.assign(metrics, { referenceNotes: reference.notes.length, tuningCents: reference.tuningCents });
       song = {
         id: identity, title, hasLead: Boolean(leadFile), isDemo: Boolean(demo),
         sourceFile: demo ? null : (leadFile ?? file),
@@ -454,6 +501,7 @@ export function mountPracticeSession(root, dialogs) {
         metrics, preparationMs: performance.now() - started,
         knownReference,
       };
+      snippetLength = targetSnippetLength = Math.min(duration, demo ? DEMO_WINDOW : 5);
       $('position').max = duration;
       $('loop-start').value = '0';
       $('loop-end').value = Math.min(duration, 8).toFixed(2);
@@ -461,9 +509,9 @@ export function mountPracticeSession(root, dialogs) {
       $('loop-end').max = duration;
       transport.setLeadVolume(Number($('lead-volume').value) / 100);
       const saved = readHistory()[identity]?.results.length ?? 0;
-      const description = canScore() ? `${demo ? 'Known-pitch demo' : 'Lead reference ready'} · ${clock(duration)}`
+      const description = canScore() ? `${demo ? 'Demo track' : 'Lead reference ready'} · ${clock(duration)}`
         : metrics ? 'Too little reliable reference pitch for a score. You can still practice or listen.'
-        : 'Listening and loop practice available. Load an isolated lead vocal to use pitch feedback.';
+        : `Listening and loop practice · ${clock(duration)}`;
       $('preparation').textContent = description + (saved ? ` · ${saved} saved ${saved === 1 ? 'result' : 'results'}` : '');
       renderLyrics();
       // Line-only lyrics highlight a whole line at a time; align them to the audio
@@ -474,7 +522,8 @@ export function mountPracticeSession(root, dialogs) {
         const reference = song.knownReference;
         $('diagnostic-summary').textContent = `Demo extraction found ${reference.detected} of ${reference.expected} stable reference frames. Maximum pitch error was ${reference.maximumAbsoluteCents.toFixed(1)} cents.`;
       }
-      void enableMicByDefault();
+      micOnFirstPlay = deferMic;
+      if (!deferMic) void enableMicByDefault();
       setMode('practice');
     } catch (error) {
       if (signal.aborted) return;
@@ -490,7 +539,7 @@ export function mountPracticeSession(root, dialogs) {
     }
   }
 
-  function loadDemo() {
+  function loadDemo(options) {
     const demo = createDemo();
     const n = demo.notes;
     const splitNote = (note, first, second) => {
@@ -551,7 +600,7 @@ export function mountPracticeSession(root, dialogs) {
         })),
       },
     ];
-    void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo, lyrics });
+    void loadSong({ title: demo.title, file: demo.song, leadFile: demo.lead, demo, lyrics }, options);
   }
 
   function setMode(nextMode) {
@@ -663,7 +712,11 @@ export function mountPracticeSession(root, dialogs) {
       renderControls();
       return;
     }
+    if (canvas.getBoundingClientRect().top < 0) {
+      $('pitch-title').scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+    }
     status();
+    if (micOnFirstPlay) void enableMicByDefault();
     if (mode === 'sing' && !scoredRun) {
       scoredRun = true;
       $('results').hidden = true;
@@ -728,6 +781,7 @@ export function mountPracticeSession(root, dialogs) {
     stopMic();
     renderControls();
     paint();
+    $('results').scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
   }
 
   // Opens the search dialog prefilled from the file name. Picked lyrics replace
@@ -834,7 +888,24 @@ export function mountPracticeSession(root, dialogs) {
 
   listen($('open-upload'), 'click', () => dialogs.openUpload());
   listen($('open-history'), 'click', () => dialogs.openHistory());
-  listen($('try-demo'), 'click', loadDemo);
+  listen($('try-demo'), 'click', () => loadDemo());
+  listen($('start-practice'), 'click', () => {
+    const studio = $('studio');
+    const behavior = reducedMotion.matches ? 'instant' : 'smooth';
+    if (!song) {
+      studio.focus({ preventScroll: true });
+      loadDemo();
+    } else if ($('play').disabled) {
+      $('mic').focus({ preventScroll: true });
+      if (!micController) $('mic').click();
+      $('mic').scrollIntoView({ block: 'center', behavior });
+      return;
+    } else {
+      $('play').focus({ preventScroll: true });
+      void togglePlayback();
+    }
+    studio.scrollIntoView({ block: 'start', behavior });
+  });
   listen($('end-session'), 'click', () => endSession());
   listen($('practice'), 'click', () => { if (mode !== 'practice') setMode('practice'); });
   listen($('sing'), 'click', () => { if (mode !== 'sing') setMode('sing'); });
@@ -858,13 +929,26 @@ export function mountPracticeSession(root, dialogs) {
     zoomFrame = requestAnimationFrame(animateZoom);
   }
 
+  function updateZoomButtons() {
+    $('zoom-out').disabled = !song || targetSnippetLength >= transport.duration;
+    $('zoom-in').disabled = !song || targetSnippetLength <= MIN_WINDOW;
+  }
+  function zoom(direction) {
+    if (!song) return;
+    const step = direction * Math.max(0.5, targetSnippetLength * 0.18);
+    targetSnippetLength = Math.min(transport.duration, Math.max(MIN_WINDOW, targetSnippetLength + step));
+    updateZoomButtons();
+    if (reducedMotion.matches) {
+      snippetLength = targetSnippetLength;
+      paint();
+    } else if (!zoomFrame) zoomFrame = requestAnimationFrame(animateZoom);
+  }
+  listen($('zoom-in'), 'click', () => zoom(-1));
+  listen($('zoom-out'), 'click', () => zoom(1));
   listen(canvas, 'wheel', (event) => {
-    if (!song || !event.deltaY) return;
+    if (!event.deltaY || event.ctrlKey || $(event.deltaY > 0 ? 'zoom-out' : 'zoom-in').disabled) return;
     event.preventDefault();
-    const maximum = Math.max(2.5, transport.duration || 2.5);
-    const step = Math.sign(event.deltaY) * Math.max(0.5, targetSnippetLength * 0.18);
-    targetSnippetLength = Math.max(2.5, Math.min(maximum, targetSnippetLength + step));
-    if (!zoomFrame) zoomFrame = requestAnimationFrame(animateZoom);
+    zoom(Math.sign(event.deltaY));
   }, { passive: false });
   listen($('reset-timeline'), 'click', () => {
     transport.pause();
@@ -897,14 +981,17 @@ export function mountPracticeSession(root, dialogs) {
     const volume = Number($('master-volume').value);
     transport.setMasterVolume(volume / 100);
     $('master-value').textContent = `${volume}%`;
+    fillSlider($('master-volume'));
   });
   listen($('lead-volume'), 'input', () => {
     const volume = Number($('lead-volume').value);
     transport.setLeadVolume(volume / 100);
     $('lead-value').textContent = `${volume}%`;
+    fillSlider($('lead-volume'));
   });
-  listen($('mic'), 'click', () => { micAutoBlocked = false; void toggleMic(); });
+  listen($('mic'), 'click', () => { micOnFirstPlay = false; micAutoBlocked = false; void toggleMic(); });
   listen($('mic-device'), 'change', () => {
+    $('mic-device').title = $('mic-device').selectedOptions[0]?.title ?? '';
     if (!micController) return;
     micAutoBlocked = false;
     if (scoredRun) {
@@ -929,10 +1016,16 @@ export function mountPracticeSession(root, dialogs) {
   listen(window, 'pointerdown', markSessionActivity, { passive: true });
   listen(window, 'keydown', markSessionActivity);
   listen(document, 'visibilitychange', expireIdleSession);
-  const resizeObserver = new ResizeObserver(paint);
+  const resizeObserver = new ResizeObserver(() => {
+    paint();
+    centerLyrics();
+  });
   resizeObserver.observe(canvas);
+  resizeObserver.observe($('lyrics-lines'));
   void refreshAudioInputs();
-  loadDemo();
+  fillSlider($('master-volume'));
+  fillSlider($('lead-volume'));
+  loadDemo({ deferMic: true });
 
   return {
     loadSong,
