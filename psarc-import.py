@@ -119,11 +119,25 @@ def extract_song(archive, decoder):
 VOCAL_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 
 
+def single_pass_overlap(version):
+    """The MDXC "overlap" that processes each ~8 s RoFormer chunk once (fastest on CPU).
+
+    audio-separator before 0.47 reads it as the chunk step in seconds; 0.47 and later read
+    it as overlapping windows per chunk, where 8 would run every chunk eight times.
+    """
+    parts = []
+    for part in version.split(".")[:2]:
+        digits = "".join(c for c in part if c.isdigit())
+        parts.append(int(digits or 0))
+    return 1 if tuple(parts) >= (0, 47) else 8
+
+
 def isolate(mix):
     import contextlib
     import logging
     import os
     import shutil
+    from importlib.metadata import version
 
     import soundfile
     import torch
@@ -147,9 +161,8 @@ def isolate(mix):
         separator = Separator(log_level=logging.WARNING, model_file_dir=str(models),
                               output_dir=str(mix.parent), output_format="WAV",
                               output_single_stem="Vocals",
-                              # For RoFormer models "overlap" is the chunk step in seconds; 8 matches the
-                              # model's ~8 s chunk (no re-processing), the fastest setting on CPU.
-                              mdxc_params={"segment_size": 256, "batch_size": 1, "overlap": 8})
+                              mdxc_params={"segment_size": 256, "batch_size": 1,
+                                           "overlap": single_pass_overlap(version("audio-separator"))})
         separator.load_model(VOCAL_MODEL)
         outputs = separator.separate(str(mix))
     if not outputs:

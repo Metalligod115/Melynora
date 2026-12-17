@@ -141,13 +141,20 @@ Only Demucs has clearly licensed weights. Using the other weights in a free, pri
 
 ## Other findings
 
-- **The app's RoFormer setting depends on the audio-separator version.** `psarc-import.py` passes `overlap: 8`, which version 0.18 reads as an 8-second step, or one pass per chunk. Recent versions (0.49 here) read it as 8 overlapping windows per chunk: 384 passes instead of about 49, which made the same job run roughly 5× slower (258 s against 46 s). Pin audio-separator to under 0.2x, or pass the setting according to the installed version.
+- **The app's RoFormer setting depended on the audio-separator version.** `psarc-import.py` passed `overlap: 8`. Up to version 0.46 that means an 8-second step, so each chunk is processed once. From 0.47.0 it means 8 overlapping windows per chunk, so each chunk is processed 8 times: 384 passes instead of about 49, which made the same job about 5× slower (258 s against 46 s). `psarc-import.py` now picks the single-pass value for the installed version: 8 before 0.47, 1 from 0.47. Both settings were checked on a real clip.
 - **Recent onnxruntime-gpu builds need CUDA 13.** onnxruntime-gpu 1.32 (the newest) silently falls back to CPU next to CUDA 12.8 PyTorch; 1.23.2 works.
 
-## Remaining for #15
+## Decision
 
-- **Decide which model and license to accept for the private test.** Options:
-  - BS-RoFormer: best measured, uses Python, weights unlicensed.
-  - Voc_FT or Kim_Vocal_2 through onnxruntime-node: JavaScript only, weights unlicensed.
-  - htdemucs: MIT, about 5 points lower raw accuracy.
-- **Repeat the quality comparison on permitted full-length songs**, especially songs with backing vocals and processed leads.
+**BS-RoFormer viperx 1297** (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`) is the separation model for the private test, chosen on 2026-12-17. It has the best measured quality, and the app's PSARC import already uses it.
+
+What follows from it:
+
+- **Python worker:** separation keeps the audio-separator worker, as [#10](https://github.com/Metalligod115/Melynora/issues/10) allows. The JavaScript-only MDX-Net path stays documented as a fallback.
+- **License risk accepted for the private test:** the project owner accepts the unlicensed weights for a free, invite-only test. Anything public or commercial needs the authors' permission or a switch to htdemucs (MIT).
+- **GPU required:** on this host's GPU a 4-minute song takes about 29 s. On CPU only it takes about 14 minutes, too slow for testers.
+- **Processed vocals:** synth-like or heavily processed leads may be dropped (see the synthetic results). Include such songs in the [#16](https://github.com/Metalligod115/Melynora/issues/16) material.
+
+## Remaining
+
+Repeat the quality comparison on permitted full-length songs with backing vocals and processed leads. That overlaps the reference material for [#16](https://github.com/Metalligod115/Melynora/issues/16).
