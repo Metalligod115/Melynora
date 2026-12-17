@@ -39,6 +39,8 @@ test('distinguishes close matches, silence and uncertainty and excludes referenc
   assert.equal(result.matched, 10);
   assert.equal(result.sharp, 3);
   assert.equal(result.flat, 3);
+  assert.equal(result.close, 6);
+  assert.ok(Math.abs(result.partialCredit - 3) < 1e-9);
   assert.equal(result.missed, 4);
   assert.equal(result.uncertain, 5);
 });

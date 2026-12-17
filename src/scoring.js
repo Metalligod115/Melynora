@@ -44,6 +44,9 @@ function summarizeRange(targets, samples, start, end, minimumTargetFrames) {
     sharp: 0,
     flat: 0,
     matched: 0,
+    // Off-pitch frames within partial-credit range (a subset of sharp + flat).
+    close: 0,
+    partialCredit: 0,
     uncertain: 0,
     coverage: 0,
     score: null,
@@ -77,7 +80,10 @@ function summarizeRange(targets, samples, start, end, minimumTargetFrames) {
       if (cents > 0) result.sharp += 1;
       else result.flat += 1;
       const partialRange = SCORING.partialCreditCents - SCORING.fullCreditCents;
-      credit += Math.max(0, (SCORING.partialCreditCents - distance) / partialRange);
+      const partial = Math.max(0, (SCORING.partialCreditCents - distance) / partialRange);
+      if (distance < SCORING.partialCreditCents) result.close += 1;
+      result.partialCredit += partial;
+      credit += partial;
     }
   }
 

@@ -4,6 +4,7 @@ import {
   ShieldCheck, SlidersHorizontal, Upload, Volume2, X,
 } from 'lucide-react';
 import YoutubeImport from './YoutubeImport.jsx';
+import { SCORING } from './scoring.js';
 import mark from './assets/melynora.svg';
 import cover from './assets/evening-light.svg';
 
@@ -307,7 +308,22 @@ function SessionResults() {
           <h2 id="results-title">Session results</h2>
           <p id="result-message" />
         </div>
-        <strong id="result-score" />
+        <strong id="result-score" className="result-score" />
+      </div>
+      <div className="result-explain">
+        <h3 id="result-breakdown-title">How your score was worked out</h3>
+        <div id="result-bar" className="result-bar" aria-hidden="true" />
+        <ul id="result-breakdown" className="result-breakdown" />
+        <p id="result-points" className="result-points" />
+        <p id="result-footnote" className="result-footnote" />
+      </div>
+      <div id="result-tips-panel" className="result-tips">
+        <h3>What to work on</h3>
+        <ul id="result-tips" />
+      </div>
+      <div id="result-sections-heading" className="result-sections-heading">
+        <h3>Section by section</h3>
+        <p>Each card covers {SCORING.sectionSeconds} seconds of the song.</p>
       </div>
       <ul id="result-sections" className="result-sections" />
       <div className="actions" id="result-actions" hidden>

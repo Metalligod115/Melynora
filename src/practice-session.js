@@ -3,6 +3,7 @@ import { readHistory, saveSongEntry } from './history.js';
 import { classifyMicFrame, listAudioInputs, microphoneErrorMessage, openMicrophone } from './microphone.js';
 import { analyzeLead, compareKnownReference, identifySong, MAX_AUDIO_BYTES, MAX_DURATION } from './preparation.js';
 import { comparePitch, FRAME_SECONDS, pitchName, SCORING, summarize } from './scoring.js';
+import { breakdown, describeSection, points, tips, verdict, weakestSections, withheldReason } from './feedback.js';
 import { buildReferenceNotes } from './reference-notes.js';
 import { hasTimestamps, hasWordTimings, lineProgress, lyricIndexAt, lyricsSearchQuery, parseLyrics, wordProgress } from './lyrics.js';
 import { canScrubTimeline, drawTimeline, pitchRange, timeAtX, truncateSamples, visibleWindow } from './timeline.js';
@@ -10,7 +11,6 @@ import { createTransport } from './transport.js';
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const idleMessage = 'The session expired after 30 minutes without interaction. Load audio to start again.';
-const percent = (ratio) => `${Math.round(ratio * 100)}%`;
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const afterCheck = 'Mic check passed. Headphones help keep playback out of the mic.';
 const DEMO_WINDOW = 12;
@@ -205,7 +205,7 @@ export function mountPracticeSession(root, dialogs) {
       else {
         const cents = comparePitch(frame.hz, song.targets[Math.floor(frame.time / FRAME_SECONDS)]);
         guidance = cents === null ? 'Listening' : Math.abs(cents) <= SCORING.fullCreditCents ? 'On pitch'
-          : cents > 0 ? 'Sharp' : 'Flat';
+          : cents > 0 ? 'Too high' : 'Too low';
       }
     }
     $('guidance').textContent = guidance;
@@ -784,22 +784,112 @@ export function mountPracticeSession(root, dialogs) {
     }
     const scored = kind === 'sing';
     $('results-title').textContent = title;
-    $('result-score').textContent = scored ? (result.score === null ? 'Score withheld' : `${result.score} / 100`) : '';
-    $('result-message').textContent = !result.targetFrames ? 'This section has no reliable target pitch.'
-      : result.score === null ? `${percent(result.coverage)} of reference pitch was assessable. There was too little reliable pitch or microphone input for overall feedback.`
-      : `${percent(result.coverage)} of reference pitch was assessable.${scored ? ' Octave equivalents count as a match.' : ''}`;
+    renderResult(result, { scored, wholeRun: !bounds });
     $('result-actions').hidden = !scored;
-    $('result-sections').replaceChildren(...result.sections.filter((section) => section.targetFrames).map((section) => {
-      const row = document.createElement('li');
-      const label = document.createElement('b');
-      label.textContent = `${clock(section.start)}–${clock(section.end)}`;
-      const breakdown = section.score === null ? `Limited feedback · ${percent(section.coverage)} assessable`
-        : `${section.matched} matched · ${section.sharp} sharp · ${section.flat} flat · ${section.missed} missed frames`;
-      row.append(label, breakdown);
-      return row;
-    }));
     $('results').hidden = false;
     return result;
+  }
+
+  function renderResult(result, { scored, wholeRun }) {
+    const node = (tag, className, text) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text !== undefined) element.textContent = text;
+      return element;
+    };
+    const bar = (parts) => parts.filter(({ percent }) => percent > 0).map(({ key, label, percent }) => {
+      const segment = node('span', `is-${key}`);
+      segment.style.flexGrow = percent;
+      segment.title = `${label}: ${percent}%`;
+      return segment;
+    });
+    const heard = result.assessableFrames > 0;
+    const parts = breakdown(result);
+    const judgement = scored ? verdict(result.score) : null;
+    const withheld = withheldReason(result);
+
+    const score = $('result-score');
+    score.replaceChildren();
+    if (scored && judgement) {
+      const value = node('span', 'result-score-value', String(result.score));
+      value.append(node('small', '', ' / 100'));
+      score.append(node('span', 'result-verdict', judgement.title), value);
+    } else if (scored) score.append(node('span', 'result-score-value', 'No score'));
+
+    const onPitch = parts.find(({ key }) => key === 'matched').percent;
+    $('result-message').textContent = judgement ? judgement.detail
+      : scored ? withheld
+      : !result.targetFrames ? 'This section has no clear melody to compare with.'
+      : heard ? `${onPitch}% of your singing was right on pitch.`
+      : "We couldn't hear enough singing to give feedback. Check that your mic is on and close to you.";
+
+    $('result-breakdown-title').textContent = scored && result.score !== null ? 'How your score was worked out' : 'What we heard';
+    $('result-bar').replaceChildren(...bar(parts));
+    $('result-breakdown').replaceChildren(...parts.map(({ key, label, points: value, description, percent }) => {
+      const row = node('li', `is-${key}`);
+      const heading = node('div', 'breakdown-heading');
+      heading.append(node('b', '', label), node('span', 'breakdown-percent', `${percent}%`));
+      const detail = node('p');
+      if (scored) detail.append(node('em', '', `${value}. `));
+      detail.append(description);
+      row.append(heading, detail);
+      return row;
+    }));
+    $('result-bar').parentElement.hidden = !heard;
+
+    const split = scored ? points(result) : null;
+    $('result-points').hidden = !split;
+    if (split) {
+      $('result-points').textContent = split.partial
+        ? `${split.onPitch} points for on-pitch singing + ${split.partial} for close notes = ${split.total} out of 100.`
+        : `${split.onPitch} points for on-pitch singing, out of 100.`;
+    }
+    $('result-footnote').textContent = 'Each moment of the melody counts equally. Singing the same notes in a higher or lower octave counts as on pitch.'
+      + (result.uncertain ? " Moments we couldn't hear clearly are left out, so they don't count for or against you." : '');
+
+    const advice = tips(result);
+    $('result-tips-panel').hidden = !advice.length;
+    $('result-tips').replaceChildren(...advice.map((tip) => node('li', '', tip)));
+
+    const sections = result.sections.filter((section) => section.targetFrames);
+    const weak = new Set(wholeRun ? weakestSections(sections) : []);
+    $('result-sections-heading').hidden = sections.length < 2;
+    $('result-sections').hidden = sections.length < 2;
+    $('result-sections').replaceChildren(...sections.map((section) => {
+      const { tone, label } = describeSection(section);
+      const card = node('li');
+      card.dataset.tone = tone;
+      const heading = node('div', 'section-heading');
+      heading.append(node('b', '', `${clock(section.start)}–${clock(section.end)}`));
+      if (scored && section.score !== null) heading.append(node('span', 'section-score', `${section.score}`));
+      card.append(heading, node('p', 'section-label', label));
+      if (section.score !== null) {
+        const mini = node('div', 'result-bar is-mini');
+        mini.setAttribute('aria-hidden', 'true');
+        mini.append(...bar(breakdown(section)));
+        card.append(mini);
+      }
+      if (weak.has(section) && section.end - section.start >= 0.5) {
+        const button = node('button', 'button secondary section-practice', 'Practice this part');
+        button.type = 'button';
+        button.dataset.start = section.start;
+        button.dataset.end = section.end;
+        card.append(button);
+      }
+      return card;
+    }));
+  }
+
+  function practiceSection(start, end) {
+    if (!song) return;
+    setMode('practice');
+    $('loop').checked = true;
+    $('loop-start').value = start.toFixed(2);
+    $('loop-end').value = Math.min(end, transport.duration).toFixed(2);
+    applyLoop();
+    status(`Looping ${clock(start)}–${clock(end)}. Press play to practice this part.`);
+    $('pitch-title').scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
+    $('play').focus({ preventScroll: true });
   }
 
   function finishScored() {
@@ -984,6 +1074,10 @@ export function mountPracticeSession(root, dialogs) {
   listen($('result-practice'), 'click', () => {
     setMode('practice');
     $('practice').focus();
+  });
+  listen($('result-sections'), 'click', (event) => {
+    const button = event.target.closest('.section-practice');
+    if (button) practiceSection(Number(button.dataset.start), Number(button.dataset.end));
   });
   listen($('replay'), 'click', () => {
     setMode('sing');

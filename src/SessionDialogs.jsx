@@ -358,12 +358,12 @@ export default function SessionDialogs({ onUpload, onStartSingAlong, actionsRef 
             <article key={id} className="history-entry">
               <h3>{entry.title}</h3>
               {entry.results.map((result, index) => {
-                const score = result.score === null ? 'Score withheld' : `${result.score} / 100`;
+                const score = result.score === null ? 'No score' : `${result.score} / 100`;
                 return (
                   <div className="history-score" key={`${result.date}-${index}`}>
                     <div>
                       <time dateTime={result.date}>{new Date(result.date).toLocaleString()}</time>
-                      <p>{Math.round(result.coverage * 100)}% assessable</p>
+                      <p>Heard you clearly for {Math.round(result.coverage * 100)}% of the melody</p>
                     </div>
                     <strong>{score}</strong>
                   </div>
