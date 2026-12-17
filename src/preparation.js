@@ -1,7 +1,7 @@
 export const MAX_AUDIO_BYTES = 100_000_000;
 export const MAX_DURATION = 15 * 60;
 
-function mixLeadChannels(audio) {
+export function mixLeadChannels(audio) {
   const { length, numberOfChannels } = audio;
   if (numberOfChannels === 1) return audio.getChannelData(0).slice();
 
