@@ -18,8 +18,10 @@ The built-in demo uses an original 25-second melody with known pitches and separ
 
 ### Windows app
 
+Download `Melynora.exe` from the [latest release](https://github.com/Metalligod115/Melynora/releases/latest), or build it yourself (see [Build the Windows app](#build-the-windows-app)), which creates `release\Melynora.exe`. Then:
+
 1. Install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if it isn't already installed (64-bit Windows only).
-2. Double-click `release\Melynora.exe`.
+2. Double-click `Melynora.exe`.
 
 Melynora opens in its own window, and closing the window stops the local server.
 
@@ -51,7 +53,7 @@ In PowerShell, use `npm.cmd` instead of `npm` if script execution is disabled.
 
 ### Build the Windows app
 
-Run `npm install` and `npm run build:exe` on Windows. The build needs:
+Run `npm install` and `npm run build:exe` on Windows. The EXE is written to `release\Melynora.exe` (the `release/` folder is gitignored). The build needs:
 
 - x64 Node.js.
 - The .NET Framework 4.8 compiler.
