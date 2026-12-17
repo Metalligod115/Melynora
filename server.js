@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { handlePsarcImport } from './psarc-import.js';
 import { handleLyricsFetch, handleLyricsSearch, handleLyricsSync, handleYoutubeImport, handleYoutubeSearch, handleYoutubeWarmups } from './youtube-import.js';
 
-const port = Number(process.env.PORT ?? 4173);
+const desktop = process.argv.includes('--desktop');
+const port = Number(process.env.PORT ?? (desktop ? 4174 : 4173));
 const types = {
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
   svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', woff2: 'font/woff2',
@@ -76,7 +77,17 @@ const server = createServer(async (request, response) => {
   }
 });
 
+server.on('error', (error) => {
+  if (!desktop || error.code !== 'EADDRINUSE' || !port) throw error;
+  server.listen(0, '127.0.0.1');
+});
 server.listen(port, '127.0.0.1', () => {
+  if (desktop) return console.log(server.address().port);
   console.log(`Melynora is running at http://127.0.0.1:${server.address().port}`);
   if (testCredentials) console.log('Shared tester access is enabled.');
 });
+
+if (desktop) {
+  // The window owns the input pipe. Exit even if the launcher crashes.
+  process.stdin.on('end', () => process.exit(0)).resume();
+}

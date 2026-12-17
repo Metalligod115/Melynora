@@ -2,6 +2,12 @@
 
 Melynora is a local desktop web app for practicing a melody and trying scored sing-along. The built-in demo uses an original 25-second melody with known pitches and separate lead and backing tracks.
 
+## Windows test build
+
+Double-click `release\Melynora.exe` on 64-bit Windows with the Microsoft Edge WebView2 Runtime installed. Melynora opens in its own window. Closing the window stops the local server. The first launch extracts the app to `%LOCALAPPDATA%\Melynora`. The desktop app stores scores and history separately from your browser. It normally uses loopback port 4174. If that port is busy, the session uses a temporary port with separate storage.
+
+To rebuild, run `npm install` and `npm run build:exe` on Windows with x64 Node.js and the .NET Framework 4.8 compiler. The build downloads the WebView2 SDK from NuGet and verifies its checksum. The EXE includes Node.js, FFmpeg and, if present in the project root at build time, `yt-dlp.exe`. PSARC import and word syncing still require the external tools described below. Run `.\release\Melynora.exe --smoke-test` to check the practice screen and audio APIs in a hidden window.
+
 ## Run locally
 
 Use Node.js 20.19 or newer in the 20.x series, or Node.js 22.12 or newer. Run `npm install` to install the React and Vite dependencies.

@@ -10,6 +10,7 @@
     "dev": "vite",
     "dev:mobile": "vite --mode mobile",
     "build": "vite build",
+    "build:exe": "npm run build && powershell.exe -NoProfile -File scripts/build-exe.ps1",
     "start": "node server.js",
     "test": "node --test"
   },

@@ -1,5 +1,6 @@
 /node_modules/
 /dist/
+/release/
 /yt-dlp.exe
 /yt-dlp
 /__pycache__/
