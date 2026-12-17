@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal } from 'node:assert/strict';
 import { handleYoutubeSearch, handleYoutubeWarmups, parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { youtubeLinkId } from '../youtube-url.js';
 
 test('YouTube search returns unique practice videos in order without downloading audio', async () => {
   const video = { id: 'dQw4w9WgXcQ', title: 'Song', channel: 'Artist', duration: 900 };
@@ -190,6 +191,16 @@ test('parses watch, short, shorts, music and bare-id youtube references', () => 
   equal(youtubeVideoId('https://www.youtube.com/watch?v=short'), null);
   equal(youtubeVideoId(''), null);
   equal(youtubeVideoId(null), null);
+});
+
+test('the search box treats YouTube links as videos and everything else as a search', () => {
+  equal(youtubeLinkId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');
+  equal(youtubeLinkId(' youtu.be/dQw4w9WgXcQ '), 'dQw4w9WgXcQ');
+  equal(youtubeLinkId('https://music.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  equal(youtubeLinkId('dQw4w9WgXcQ'), null);
+  equal(youtubeLinkId('Bohemianrap'), null);
+  equal(youtubeLinkId('youtube rick astley'), null);
+  equal(youtubeLinkId('https://www.youtube.com/@Jacobsvocalacademy'), null);
 });
 
 test('parses manual VTT cues into timed lines', () => {

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { separateVocals } from './vocal-separation.js';
+import { youtubeVideoId } from './youtube-url.js';
 
 // YouTube audio import shared by server.js (production) and vite.config.js
 // (dev middleware), so the import box works identically on both servers.
@@ -20,28 +21,7 @@ function vocalRank(title) {
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024; // matches the app's 100 MB limit
 const AUDIO_MIME = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg', wav: 'audio/wav' };
 
-export function youtubeVideoId(input) {
-  if (typeof input !== 'string') return null;
-  const value = input.trim();
-  if (/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
-  let parsed;
-  try {
-    parsed = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
-  } catch {
-    return null;
-  }
-  const host = parsed.hostname.replace(/^www\.|^m\./, '');
-  let id = null;
-  if (host === 'youtu.be') id = parsed.pathname.split('/')[1];
-  else if (host === 'youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
-    if (parsed.pathname === '/watch') id = parsed.searchParams.get('v');
-    else {
-      const match = /^\/(?:shorts|live|embed|v)\/([A-Za-z0-9_-]{11})/.exec(parsed.pathname);
-      id = match?.[1];
-    }
-  }
-  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-}
+export { youtubeVideoId };
 
 function bundledYtDlp() {
   // A standalone yt-dlp placed next to this file (gitignored) just works,

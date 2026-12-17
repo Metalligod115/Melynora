@@ -7,7 +7,7 @@ $work = New-Item -ItemType Directory (Join-Path $release.FullName ([guid]::NewGu
 try {
     $app = New-Item -ItemType Directory (Join-Path $work.FullName 'app')
     Copy-Item dist -Recurse -Destination $app.FullName
-    Copy-Item package.json, server.js, youtube-import.js, psarc-import.js, psarc-import.py, vocal-separation.js, vocal_separation.py, transcribe.py -Destination $app.FullName
+    Copy-Item package.json, server.js, youtube-import.js, youtube-url.js, psarc-import.js, psarc-import.py, vocal-separation.js, vocal_separation.py, transcribe.py -Destination $app.FullName
     Copy-Item (Get-Command node.exe).Source -Destination $app.FullName
     Copy-Item node_modules/ffmpeg-static/ffmpeg.exe* -Destination $app.FullName
     if (Test-Path yt-dlp.exe) {

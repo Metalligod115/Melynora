@@ -22,6 +22,7 @@ before(async () => {
   });
   await copyFile(new URL('../server.js', import.meta.url), join(deployment, 'server.mjs'));
   await copyFile(new URL('../youtube-import.js', import.meta.url), join(deployment, 'youtube-import.js'));
+  await copyFile(new URL('../youtube-url.js', import.meta.url), join(deployment, 'youtube-url.js'));
   await copyFile(new URL('../psarc-import.js', import.meta.url), join(deployment, 'psarc-import.js'));
   await copyFile(new URL('../psarc-import.py', import.meta.url), join(deployment, 'psarc-import.py'));
   await copyFile(new URL('../vocal-separation.js', import.meta.url), join(deployment, 'vocal-separation.js'));

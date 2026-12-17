@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Download, Search, X } from 'lucide-react';
 import { clearYoutubeHistory, readYoutubeHistory, rememberYoutubeVideo } from './youtube-history.js';
 import { cacheYoutubeAudio, clearCachedYoutubeAudio, pruneYoutubeAudio, readCachedYoutubeAudio } from './youtube-cache.js';
+import { youtubeLinkId } from '../youtube-url.js';
 
 const EXTENSIONS = {
   'audio/mp4': 'm4a',
@@ -103,25 +104,29 @@ export default function YoutubeImport({ onImport }) {
     }
   }
 
-  async function run(video) {
-    if (busy || (!video && !query.trim())) return;
+  async function run(picked) {
+    if (busy || (!picked && !query.trim())) return;
+    // A pasted YouTube link loads that video directly instead of searching.
+    const linkId = picked ? null : youtubeLinkId(query);
+    const video = picked ?? (linkId ? { id: linkId, title: null } : null);
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     try {
       if (video) {
+        const name = video.title ?? 'the linked video';
         // Reuse audio already saved in this browser; only download when it is missing.
         const key = cacheKey(video.id, isolate);
         const cached = await readCachedYoutubeAudio(key);
         if (controller.signal.aborted) return;
         let selection;
         if (cached) {
-          setStatus(`Opening saved ${isolate ? 'vocals' : 'audio'} for ${video.title}…`);
+          setStatus(`Opening saved ${isolate ? 'vocals' : 'audio'} for ${name}…`);
           selection = { title: cached.title, file: cached.file, leadFile: null, solo: true, lyrics: null };
         } else {
           setStatus(isolate
-            ? `Downloading ${video.title} and isolating the vocals… This can take a few minutes.`
-            : `Downloading audio for ${video.title}…`);
+            ? `Downloading ${name} and isolating the vocals… This can take a few minutes.`
+            : `Downloading audio for ${name}…`);
           selection = await downloadVideo(video.id, controller.signal, isolate);
           if (controller.signal.aborted) return;
           void cacheYoutubeAudio(key, { title: selection.title, file: selection.file });
@@ -129,7 +134,8 @@ export default function YoutubeImport({ onImport }) {
         if (controller.signal.aborted) return;
         dialog.current.close();
         onImport({ ...selection, artwork: thumbnailUrl(video.id) });
-        const next = rememberYoutubeVideo(video);
+        if (linkId) setQuery('');
+        const next = rememberYoutubeVideo({ ...video, title: video.title ?? selection.title });
         setHistory(next);
         void pruneYoutubeAudio(next.map((item) => item.id));
         setResults([]);
@@ -198,9 +204,11 @@ export default function YoutubeImport({ onImport }) {
           <button className="icon-button" type="button" aria-label="Close" onClick={() => dialog.current.close()}><X /></button>
         </div>
         <form className="youtube-import" onSubmit={event => { event.preventDefault(); run(); }}>
-          <input ref={search} type="search" aria-label="Song or artist" placeholder="Song or artist" maxLength={200}
+          <input ref={search} type="search" aria-label="Song, artist or YouTube link" placeholder="Song, artist or YouTube link" maxLength={200}
             value={query} disabled={busy} onChange={event => { setQuery(event.target.value); clearResults(); }} />
-          <button className="button primary" disabled={busy || !query.trim()}><Search />Search</button>
+          <button className="button primary" disabled={busy || !query.trim()}>
+            {youtubeLinkId(query) ? <><Download />Load</> : <><Search />Search</>}
+          </button>
         </form>
         <label className="youtube-isolate">
           <input type="checkbox" aria-describedby="youtube-isolate-note" checked={isolate} disabled={busy} onChange={event => setIsolate(event.target.checked)} />
