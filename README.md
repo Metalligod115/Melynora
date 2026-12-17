@@ -36,7 +36,7 @@ For an invited test, run `npm run build`, set `MELYNORA_TEST_PASSWORD` to a rand
 
 ## Private-test validation
 
-**Validation tools** exports a JSON report with preparation timings, the known-pitch demo comparison, playback drift and loop overshoot, the latest feedback summary, and saved target flags. It contains no microphone recordings or uploaded audio. Export before ending a session.
+**Validation tools** (Session settings → Advanced) exports a JSON report with preparation timings, the known-pitch demo comparison, playback drift and loop overshoot, the latest feedback summary, and saved target flags. It contains no microphone recordings or uploaded audio. Export before ending a session.
 
 Windows validation so far:
 

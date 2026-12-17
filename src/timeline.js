@@ -6,7 +6,7 @@ const toNote = (hz) => 69 + 12 * Math.log2(hz / 440);
 export const TIMELINE_PLOT_LEFT = 52;
 export const TIMELINE_PLOT_RIGHT_INSET = 18;
 
-const SCALE_LABEL_GAP = 11;
+const SCALE_LABEL_GAP = 13;
 // Natural notes in labeling order: when rows are tight, the anchors of each
 // octave (C, then G, E, A) keep their labels before the in-between notes.
 const SCALE_PRIORITY = [0, 7, 4, 9, 2, 5, 11];
@@ -98,6 +98,19 @@ export function truncateSamples(samples, seconds) {
 // which must play through uninterrupted from 0.
 export function canScrubTimeline({ ready, scoredRun }) {
   return Boolean(ready) && !scoredRun;
+}
+
+// The run of frames around the playhead that hold the same reference note.
+export function activeNoteSpan(targets, time) {
+  const frame = Math.floor(time / FRAME_SECONDS);
+  if (!targets[frame]) return null;
+  const note = Math.round(toNote(targets[frame]));
+  const same = (index) => targets[index] && Math.round(toNote(targets[index])) === note;
+  let first = frame;
+  let last = frame;
+  while (first > 0 && same(first - 1)) first -= 1;
+  while (last < targets.length - 1 && same(last + 1)) last += 1;
+  return { note, first, last };
 }
 
 export function pitchRange(targets) {
@@ -192,7 +205,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   const bottom = height - 31;
   const x = (seconds) => left + Math.min(1, Math.max(0, (seconds - windowStart) / windowLength)) * (right - left);
   const y = (note) => bottom - (note - low) / (high - low) * (bottom - top);
-  context.font = '500 11px "DM Sans Variable", system-ui';
+  context.font = '500 12px "DM Sans Variable", system-ui';
   context.textAlign = 'right';
   context.textBaseline = 'middle';
 
@@ -241,21 +254,21 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   const letterRight = bandRight - 6;
   context.textAlign = 'right';
   for (const { note, row, text, lit } of noteScale.labels) {
-    context.font = `${lit ? 700 : 500} 11px "DM Sans Variable", system-ui`;
+    context.font = `${lit ? 720 : 520} 12px "DM Sans Variable", system-ui`;
     if (lit) {
       const color = litColor(note);
-      const pillWidth = Math.max(22, context.measureText(text).width + 12);
+      const pillWidth = Math.max(24, context.measureText(text).width + 12);
       context.globalAlpha = 0.22;
       context.fillStyle = color;
       context.beginPath();
-      context.roundRect(bandRight - pillWidth - 1, row - 8, pillWidth, 16, 8);
+      context.roundRect(bandRight - pillWidth - 1, row - 9, pillWidth, 18, 9);
       context.fill();
       context.globalAlpha = 1;
       context.fillStyle = color;
     } else context.fillStyle = pitchClass(note) === 0 ? '#d3d2e2' : '#a3a2b7';
     context.fillText(text, letterRight, row);
   }
-  context.font = '500 11px "DM Sans Variable", system-ui';
+  context.font = '500 12px "DM Sans Variable", system-ui';
   const divisions = windowLength === 5 ? 5 : compact ? 4 : 6;
   context.textAlign = 'center';
   for (let index = 0; index <= divisions; index++) {
@@ -311,7 +324,21 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     context.stroke();
     return segments;
   }
-  const referenceTrails = drawWave('#beb0ff', (index) => targets[index] ? toNote(targets[index]) : null);
+  const referenceNote = (index) => targets[index] ? toNote(targets[index]) : null;
+  const referenceTrails = drawWave('#beb0ff', referenceNote);
+  // The note under the playhead glows, so the eye finds what to sing now.
+  const active = activeNoteSpan(targets, time);
+  if (duration && active) {
+    context.save();
+    context.beginPath();
+    const glowStart = x(active.first * FRAME_SECONDS) - trailWidth;
+    context.rect(glowStart, top, x((active.last + 1) * FRAME_SECONDS) + trailWidth - glowStart, bottom - top);
+    context.clip();
+    context.shadowColor = matched ? 'rgba(141, 255, 236, .85)' : 'rgba(205, 185, 255, .8)';
+    context.shadowBlur = 16;
+    drawWave(matched ? '#d4fff7' : '#d8cbff', referenceNote);
+    context.restore();
+  }
   const voiceTrails = drawWave('#64dfc1', voiceNote);
   context.save();
   context.beginPath();
@@ -328,7 +355,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   context.restore();
   context.restore();
   if (showNoteLabels) {
-    context.font = 'bold 11px system-ui';
+    context.font = '700 13px "DM Sans Variable", system-ui';
     // Start labels are left-aligned so their left edge sits on the trail's first
     // sample; end labels are right-aligned so their right edge sits on its last.
     const labelOffset = trailWidth / 2 + 8;
@@ -352,12 +379,19 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
   }
   if (duration) {
     const head = Math.round(x(time));
+    const beam = context.createLinearGradient(head - 14, 0, head + 14, 0);
+    beam.addColorStop(0, 'rgba(247, 246, 252, 0)');
+    beam.addColorStop(0.5, 'rgba(247, 246, 252, .13)');
+    beam.addColorStop(1, 'rgba(247, 246, 252, 0)');
+    context.fillStyle = beam;
+    context.fillRect(head - 14, top, 28, bottom - top);
     context.fillStyle = '#f7f6fc';
-    context.fillRect(head - 1, top, 2, bottom - top);
+    context.fillRect(head - 1.5, top, 3, bottom - top);
     context.beginPath();
-    context.moveTo(head - 6, top - 8);
-    context.lineTo(head + 6, top - 8);
-    context.lineTo(head, top + 1);
+    context.moveTo(head - 8, top - 10);
+    context.lineTo(head + 8, top - 10);
+    context.lineTo(head, top + 2);
+    context.closePath();
     context.fill();
     drawHitEffects(context, effects, now, { head, y, left, top, right, bottom, trailWidth });
   }

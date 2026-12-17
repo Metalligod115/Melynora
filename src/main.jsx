@@ -23,7 +23,11 @@ function App({ root }) {
   return (
     <>
       <PracticePage onImport={(selection) => session.current?.loadSong(selection)} />
-      <SessionDialogs actionsRef={dialogs} onUpload={(selection) => session.current?.loadSong(selection)} />
+      <SessionDialogs
+        actionsRef={dialogs}
+        onUpload={(selection) => session.current?.loadSong(selection)}
+        onStartSingAlong={() => session.current?.startSingAlong()}
+      />
       <VocalRange onStart={() => session.current?.prepareRangeTest()} />
     </>
   );

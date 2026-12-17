@@ -76,7 +76,6 @@ test('serves the Vite build locally', { timeout: 5000 }, async (t) => {
   assert.ok((await css.text()).includes(font));
   for (const [url, contentType] of [
     [font, 'font/woff2'],
-    [assetPath('singer-minimal', 'png'), 'image/png'],
     [assetPath('melynora', 'svg'), 'image/svg+xml'],
     [assetPath('evening-light', 'svg'), 'image/svg+xml'],
   ]) {

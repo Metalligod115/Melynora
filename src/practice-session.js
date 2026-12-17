@@ -14,6 +14,9 @@ const percent = (ratio) => `${Math.round(ratio * 100)}%`;
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const afterCheck = 'Mic check passed. Headphones help keep playback out of the mic.';
 const DEMO_WINDOW = 12;
+// Phones get a tighter default window so notes and labels stay readable.
+const NARROW_WINDOW = 6;
+const NARROW_TIMELINE = 600;
 const MIN_WINDOW = 2.5;
 
 export function mountPracticeSession(root, dialogs) {
@@ -110,9 +113,12 @@ export function mountPracticeSession(root, dialogs) {
     $('studio').classList.toggle('is-empty', !ready && !loading);
     $('practice').setAttribute('aria-pressed', practice);
     $('sing').setAttribute('aria-pressed', !practice);
-    $('mode-description').hidden = practice;
-    $('mode-description').textContent = 'Check your mic, then sing the whole song for a pitch score.';
+    $('mode-description').textContent = practice
+      ? 'Practice: loop tricky sections, slow them down, and follow your pitch live.'
+      : 'Sing-along: check your mic, then sing the whole song for a pitch score.';
     $('practice-controls').hidden = !practice;
+    $('practice-quick').hidden = !practice;
+    $('loop').closest('.chip').classList.toggle('is-on', $('loop').checked);
     $('end-session').disabled = !ready && !loading;
     $('position').disabled = !canScrubTimeline({ ready, scoredRun });
     $('reset-timeline').disabled = $('position').disabled;
@@ -148,9 +154,11 @@ export function mountPracticeSession(root, dialogs) {
       ? 'Drag to choose a section to repeat. Scroll to zoom.'
       : 'Scroll to zoom or use the zoom buttons.';
     const micAction = micController ? (microphone ? 'Turn off mic' : 'Cancel mic check') : 'Enable mic';
-    $('mic').setAttribute('aria-label', micAction);
+    const micState = !micController ? 'off' : micChecked ? 'on' : 'checking';
     $('mic').setAttribute('aria-checked', Boolean(micController));
+    $('mic').dataset.state = micState;
     $('mic').title = micAction;
+    $('mic-chip-label').textContent = { off: 'Mic off', checking: 'Checking mic', on: 'Mic on' }[micState];
     $('mic-status').textContent = micMessage || 'Enable your mic for live pitch feedback.';
     $('pitch-caption').hidden = hasReference() || !ready;
     $('pitch-caption').textContent = 'Load an isolated lead vocal to see the melody and get pitch feedback.';
@@ -187,7 +195,7 @@ export function mountPracticeSession(root, dialogs) {
     $('target').textContent = pitchName(target || nextNote);
     $('voice').textContent = pitchName(frame?.hz);
     $('flag').disabled = !target;
-    let guidance = micChecked ? 'Ready to sing' : 'Ready to listen';
+    let guidance = micChecked ? 'Ready to sing' : micController ? 'Hum a steady note to check the mic' : 'Ready to listen';
     if (transport.isPlaying()) {
       if (loop && position < loop.start) guidance = 'Lead-in';
       else if (!target) guidance = nextNote ? 'Get ready' : 'No target pitch';
@@ -309,11 +317,20 @@ export function mountPracticeSession(root, dialogs) {
     latest = null;
     micMessage = message;
     $('mic-level').value = 0;
+    showVoiceWave(0, false);
+  }
+
+  function showVoiceWave(level, voiced) {
+    const wave = $('voice-wave');
+    wave.style.setProperty('--level', level.toFixed(3));
+    wave.classList.toggle('is-active', voiced);
   }
 
   function receiveMic(frame) {
-    $('mic-level').value = Math.min(1, Math.sqrt(frame.rms * 4));
+    const level = Math.min(1, Math.sqrt(frame.rms * 4));
+    $('mic-level').value = level;
     const quality = classifyMicFrame(frame);
+    showVoiceWave(level, quality === 'voiced');
     if (!micChecked) {
       micCheckFrames = quality === 'voiced' ? micCheckFrames + 1 : 0;
       if (micCheckFrames >= 4) {
@@ -517,7 +534,8 @@ export function mountPracticeSession(root, dialogs) {
         metrics, preparationMs: performance.now() - started,
         knownReference,
       };
-      snippetLength = targetSnippetLength = Math.min(duration, demo ? DEMO_WINDOW : 5);
+      const narrow = canvas.clientWidth > 0 && canvas.clientWidth < NARROW_TIMELINE;
+      snippetLength = targetSnippetLength = Math.min(duration, narrow ? NARROW_WINDOW : demo ? DEMO_WINDOW : 5);
       $('position').max = duration;
       $('loop-start').value = '0';
       $('loop-end').value = Math.min(duration, 8).toFixed(2);
@@ -797,6 +815,7 @@ export function mountPracticeSession(root, dialogs) {
     stopMic();
     renderControls();
     paint();
+    setFocusMode(false);
     $('results').scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'instant' : 'smooth' });
   }
 
@@ -902,14 +921,47 @@ export function mountPracticeSession(root, dialogs) {
     target.addEventListener(event, handler, { ...options, signal });
   }
 
-  function openSettings(focusId) {
+  function openSettings() {
     settings.showModal();
-    $(focusId).focus();
+  }
+
+  // Fullscreen practice: the player fills the window (and the screen, where
+  // the browser allows it) so nothing but the song competes for attention.
+  function setFocusMode(on) {
+    const player = $('player');
+    if (player.classList.contains('is-focus') === on) return;
+    player.classList.toggle('is-focus', on);
+    document.documentElement.classList.toggle('has-focus-mode', on);
+    $('focus-mode').setAttribute('aria-pressed', on);
+    const label = on ? 'Exit fullscreen practice' : 'Fullscreen practice';
+    $('focus-mode').setAttribute('aria-label', label);
+    $('focus-mode').title = label;
+    if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    paint();
+    centerLyrics();
+  }
+
+  function startSingAlong() {
+    const behavior = reducedMotion.matches ? 'instant' : 'smooth';
+    if (!song) {
+      loadDemo();
+      $('studio').scrollIntoView({ block: 'start', behavior });
+      return;
+    }
+    if (mode !== 'sing') setMode('sing');
+    $('studio').scrollIntoView({ block: 'start', behavior });
+    $(micChecked ? 'play' : 'mic').focus({ preventScroll: true });
   }
 
   listen($('open-upload'), 'click', () => dialogs.openUpload());
   listen($('open-history'), 'click', () => dialogs.openHistory());
-  listen($('open-settings'), 'click', () => openSettings(mode));
+  listen($('open-settings'), 'click', () => openSettings());
+  listen($('focus-mode'), 'click', () => setFocusMode(!$('player').classList.contains('is-focus')));
+  listen(document, 'fullscreenchange', () => { if (!document.fullscreenElement) setFocusMode(false); });
+  listen(window, 'keydown', (event) => {
+    if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setFocusMode(false);
+  });
   listen($('try-demo'), 'click', () => loadDemo());
   listen($('start-practice'), 'click', () => {
     const studio = $('studio');
@@ -918,9 +970,8 @@ export function mountPracticeSession(root, dialogs) {
       studio.focus({ preventScroll: true });
       loadDemo();
     } else if ($('play').disabled) {
-      openSettings('mic');
       if (!micController) $('mic').click();
-      return;
+      $('mic').focus({ preventScroll: true });
     } else {
       $('play').focus({ preventScroll: true });
       void togglePlayback();
@@ -932,13 +983,11 @@ export function mountPracticeSession(root, dialogs) {
   listen($('sing'), 'click', () => { if (mode !== 'sing') setMode('sing'); });
   listen($('result-practice'), 'click', () => {
     setMode('practice');
-    $('open-settings').focus();
-    openSettings('practice');
+    $('practice').focus();
   });
   listen($('replay'), 'click', () => {
     setMode('sing');
-    $('open-settings').focus();
-    openSettings('mic');
+    $(micChecked ? 'play' : 'mic').focus();
   });
   listen(canvas, 'pointerdown', startDragSelection);
   listen(canvas, 'pointermove', (event) => { if (dragSelection) updateDraggedLoop(event); });
@@ -1058,6 +1107,7 @@ export function mountPracticeSession(root, dialogs) {
 
   return {
     loadSong,
+    startSingAlong,
     prepareRangeTest() {
       transport.pause();
       stopMic();
@@ -1070,6 +1120,7 @@ export function mountPracticeSession(root, dialogs) {
       cancelAnimationFrame(zoomFrame);
       cancelAnimationFrame(effectsFrame);
       resizeObserver.disconnect();
+      setFocusMode(false);
       releaseSession();
       transport.clear();
     },

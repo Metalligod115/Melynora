@@ -1,6 +1,6 @@
 import { useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Search, X } from 'lucide-react';
+import { MicVocal, Search, Trophy, X } from 'lucide-react';
 import { deleteSongEntry, readHistory } from './history.js';
 import { MAX_AUDIO_BYTES } from './preparation.js';
 
@@ -11,7 +11,7 @@ const uploadHints = {
   psarc: 'Import isolated vocals and synced lyrics from a Rocksmith 2014 song archive.',
 };
 
-export default function SessionDialogs({ onUpload, actionsRef }) {
+export default function SessionDialogs({ onUpload, onStartSingAlong, actionsRef }) {
   const uploadDialog = useRef(null);
   const uploadForm = useRef(null);
   const archiveImport = useRef(null);
@@ -384,7 +384,23 @@ export default function SessionDialogs({ onUpload, actionsRef }) {
                 </button>
               </div>
             </article>
-          )) : 'No results or target flags yet.'}
+          )) : (
+            <div className="history-empty">
+              <span className="history-empty-icon"><Trophy /></span>
+              <h3>No scores yet</h3>
+              <p>Sing a whole song in Sing-along mode and your pitch score lands here, so you can watch it climb.</p>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  historyDialog.current.close();
+                  onStartSingAlong?.();
+                }}
+              >
+                <MicVocal />Start your first sing-along
+              </button>
+            </div>
+          )}
         </div>
       </dialog>
 
