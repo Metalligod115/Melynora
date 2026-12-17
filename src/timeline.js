@@ -328,7 +328,7 @@ export function drawTimeline(canvas, { duration, time, targets, samples, range, 
     }
   }
   context.clip();
-  drawWave('#8dffec', voiceNote);
+  drawWave('#4f9dff', voiceNote);
   context.restore();
   context.restore();
   if (showNoteLabels) {
