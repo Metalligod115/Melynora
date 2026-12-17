@@ -73,6 +73,8 @@ To check the practice screen and audio APIs in a hidden window, run:
 
 Choose **Start practicing** to play the demo and follow the notes.
 
+![The practice screen: the pitch timeline with the active note glowing under the playhead, lyrics, live feedback and playback controls](docs/images/practice.png)
+
 The bar above the pitch timeline holds:
 
 - **Practice / Sing-along:** switches modes.
@@ -82,6 +84,12 @@ The bar above the pitch timeline holds:
 - **Zoom:** use the plus and minus buttons, or scroll over the timeline.
 - **Fullscreen practice:** shows only the player.
 - **Session settings:** microphone input, loop times, reference volume, and validation tools.
+
+<img src="docs/images/settings.png" alt="The Session settings dialog with microphone input, loop section, reference volume and advanced validation tools" width="640">
+
+On phones, the same controls fit in two rows above a narrower timeline:
+
+<img src="docs/images/phone.png" alt="The practice screen on a phone" width="300">
 
 ### Microphone
 
@@ -93,6 +101,8 @@ The bar above the pitch timeline holds:
 ### Sing-along
 
 In **Sing-along**, sing or hum a steady note to pass the mic check, then sing the whole song for a pitch score. Scores are saved in **Score history**.
+
+<img src="docs/images/score-history.png" alt="Score history before any scores, with a Start your first sing-along button" width="640">
 
 ### Your own audio
 
