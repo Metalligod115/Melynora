@@ -91,7 +91,7 @@ The bar above the pitch timeline holds:
 
 On phones, the same controls fit in two rows above a narrower timeline:
 
-<img src="docs/images/phone.png" alt="The practice screen on a phone" width="300">
+<img src="docs/images/phone.png" alt="The practice screen on a phone" width="390">
 
 ### Microphone
 
