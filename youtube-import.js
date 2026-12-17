@@ -314,19 +314,25 @@ const matchKey = (value) => String(value ?? '')
   .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '') // (Official Video), [Lyrics], (feat. ...)
   .replace(/[^a-z0-9]/g, '');
 
+function cleanTrackMeta(info) {
+  const duration = Math.round(Number(info?.duration));
+  let title = String(info?.title || '').trim();
+  let artist = String(info?.artist || info?.uploader || '').replace(/\s*-\s*Topic$/, '').replace(/\s*VEVO$/i, '').trim();
+  const split = title.split(/\s+-\s+/);
+  if (split.length > 1 && !artist) {
+    artist = split[0].trim();
+    title = split.slice(1).join(' - ').trim();
+  }
+  title = title.replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyrics?|music video|hd|4k|remaster|explicit|visualizer)[^\)\]]*[\)\]]/gi, '').trim();
+  return { artist, title, duration };
+}
+
 // Strict LRCLIB lookup: only accept synced lyrics when artist, title and
 // duration all agree with this exact recording. A different recording's
 // timestamps would scroll out of sync, which is worse than no lyrics.
 async function fetchLrclibLines(info) {
-  const duration = Math.round(Number(info?.duration));
-  let title = String(info?.title || '').trim();
-  let artist = String(info?.artist || info?.uploader || '').replace(/\s*-\s*Topic$/, '').replace(/\s*VEVO$/i, '').trim();
-  if (!artist || !Number.isFinite(duration) || duration <= 0) {
-    const split = title.split(/\s+-\s+/);
-    if (split.length > 1 && !artist) artist = split[0];
-  }
-  title = title.replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyrics?|music video|hd|4k|remaster|explicit|visualizer)[^\)\]]*[\)\]]/gi, '').trim();
-  if (!artist || !title) return null;
+  const { artist, title, duration } = cleanTrackMeta(info);
+  if (!artist || !title || !Number.isFinite(duration) || duration <= 0) return null;
   const headers = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
   const get = async (path) => {
     const response = await fetch(`https://lrclib.net/api/${path}`, { headers, signal: AbortSignal.timeout(10000) });
@@ -345,6 +351,89 @@ async function fetchLrclibLines(info) {
       || matchKey(candidate.artistName).includes(matchKey(artist))
       || matchKey(artist).includes(matchKey(candidate.artistName))));
   return hit ? parseLrcText(hit.syncedLyrics) : null;
+}
+
+export function parseGeniusHtml(html) {
+  const text = String(html ?? '');
+  const containers = [];
+  const openTag = /<div\b[^>]*data-lyrics-container=(?:"true"|'true'|true)[^>]*>/gi;
+  let match;
+  while ((match = openTag.exec(text)) !== null) {
+    let depth = 1;
+    let cursor = match.index + match[0].length;
+    const tagRe = /<\/?div\b[^>]*>/gi;
+    tagRe.lastIndex = cursor;
+    let tag;
+    while ((tag = tagRe.exec(text)) !== null) {
+      if (tag[0].startsWith('</')) depth -= 1;
+      else depth += 1;
+      if (depth === 0) {
+        containers.push(text.slice(cursor, tag.index));
+        break;
+      }
+    }
+  }
+  if (!containers.length) return null;
+  const lines = [];
+  for (const block of containers) {
+    const decoded = decodeEntities(
+      block
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&#x27;|&#39;/gi, "'"),
+    );
+    for (const raw of decoded.split(/\r?\n/)) {
+      const line = raw.replace(/\s+/g, ' ').trim();
+      if (!line || /^\[[^\]]+\]$/.test(line)) continue;
+      lines.push({ text: line });
+    }
+  }
+  return lines.length ? lines : null;
+}
+
+async function fetchGeniusLines(info) {
+  const { artist, title } = cleanTrackMeta(info);
+  if (!title) return null;
+  const query = artist ? `${artist} ${title}` : title;
+  const token = process.env.GENIUS_ACCESS_TOKEN;
+  const headers = { 'User-Agent': 'Melynora/0.1 (+https://github.com/Metalligod115/Melynora)' };
+  let results = null;
+  if (token) {
+    const res = await fetch(`https://api.genius.com/search?q=${encodeURIComponent(query)}`, {
+      headers: { ...headers, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      results = data?.response?.hits?.map((h) => h?.result).filter(Boolean) ?? null;
+    }
+  } else {
+    const res = await fetch(`https://genius.com/api/search/multi?q=${encodeURIComponent(query)}`, {
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const section = data?.response?.sections?.find((s) => s?.type === 'song');
+      results = section?.hits?.map((h) => h?.result).filter(Boolean) ?? null;
+    }
+  }
+  if (!Array.isArray(results) || !results.length) return null;
+  const titleKey = matchKey(title);
+  const artistKey = matchKey(artist);
+  const hit = results.find((item) => {
+    if (!item?.url || !/^https:\/\/genius\.com\//i.test(item.url)) return false;
+    const itemTitle = matchKey(item.title);
+    const titleOk = itemTitle === titleKey || itemTitle.includes(titleKey) || titleKey.includes(itemTitle);
+    if (!titleOk) return false;
+    if (!artistKey) return true;
+    const itemArtist = matchKey(item.primary_artist?.name);
+    return itemArtist === artistKey || itemArtist.includes(artistKey) || artistKey.includes(itemArtist);
+  });
+  if (!hit) return null;
+  const page = await fetch(hit.url, { headers, signal: AbortSignal.timeout(10000) });
+  if (!page.ok) return null;
+  return parseGeniusHtml(await page.text());
 }
 
 // Local Whisper transcription / forced alignment (transcribe.py + faster-whisper).
@@ -507,6 +596,7 @@ export async function handleYoutubeLyrics(request, response) {
   try {
     let lastError = null;
     let candidateLines = null;
+    let videoDuration = 0;
     for (const flag of ['--write-subs', '--write-auto-subs']) {
       try {
         await runYtDlp([
@@ -534,6 +624,7 @@ export async function handleYoutubeLyrics(request, response) {
     try {
       if (!candidateLines) {
         const info = JSON.parse(await runYtDlp(['--no-playlist', '--no-warnings', ...cookieArgs(), '--dump-single-json', url]));
+        videoDuration = Number(info?.duration) || 0;
         const fromDatabase = await fetchLrclibLines(info).catch(() => null);
         if (fromDatabase?.length) {
           if (fromDatabase.some((line) => line.words?.length)) {
@@ -541,6 +632,9 @@ export async function handleYoutubeLyrics(request, response) {
             return;
           }
           candidateLines = fromDatabase;
+        } else {
+          const fromGenius = await fetchGeniusLines(info).catch(() => null);
+          if (fromGenius?.length) candidateLines = fromGenius;
         }
       }
       await runYtDlp([
@@ -568,8 +662,21 @@ export async function handleYoutubeLyrics(request, response) {
       if (!lastError) lastError = error;
     }
     if (candidateLines?.length) {
-      sendJson(response, 200, { lines: candidateLines });
-      return;
+      if (candidateLines.every((line) => Number.isFinite(line.start))) {
+        sendJson(response, 200, { lines: candidateLines });
+        return;
+      }
+      if (videoDuration > 0) {
+        const span = videoDuration / candidateLines.length;
+        sendJson(response, 200, {
+          lines: candidateLines.map((line, index) => ({
+            start: index * span,
+            end: (index + 1) * span,
+            text: line.text,
+          })),
+        });
+        return;
+      }
     }
     if (lastError && !response.writableEnded) {
       const detail = ytDlpErrorDetail(lastError);

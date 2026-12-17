@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal } from 'node:assert/strict';
-import { parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
+import { parseGeniusHtml, parseLrcText, parseVttText, youtubeVideoId, ytDlpErrorDetail } from '../youtube-import.js';
 
 test('parses watch, short, shorts, music and bare-id youtube references', () => {
   equal(youtubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');
@@ -102,4 +102,21 @@ test('parses enhanced LRC with inline word timestamps', () => {
   ]);
   equal(lines[0].end, 3.6);
   equal(lines[1].words, undefined);
+});
+
+test('parses Genius lyrics containers and strips section headers', () => {
+  const html = `
+    <div data-lyrics-container="true">
+      [Verse 1]<br/>
+      Hello <i>world</i><br>
+      Line &amp; <span>two</span>&#x27;s here
+    </div>
+    <div data-lyrics-container="true">[Chorus]<br>Sing it</div>
+  `;
+  deepStrictEqual(parseGeniusHtml(html), [
+    { text: 'Hello world' },
+    { text: "Line & two's here" },
+    { text: 'Sing it' },
+  ]);
+  equal(parseGeniusHtml('<div>No lyrics here</div>'), null);
 });
