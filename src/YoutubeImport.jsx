@@ -9,14 +9,18 @@ const EXTENSIONS = {
   'audio/webm': 'webm',
   'audio/mpeg': 'mp3',
   'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
 };
 
-async function downloadVideo(url, signal) {
+// Isolated vocals are cached apart from the plain mix of the same video.
+const cacheKey = (id, isolate) => (isolate ? `${id}:vocals` : id);
+
+async function downloadVideo(url, signal, isolate) {
   // Lyrics are not fetched here: the practice page offers a "Find lyrics" search.
   const response = await fetch('/api/youtube', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, isolate }),
     signal,
   });
   if (!response.ok) {
@@ -63,6 +67,7 @@ export default function YoutubeImport({ onImport }) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState(readYoutubeHistory);
+  const [isolate, setIsolate] = useState(false);
   const dialog = useRef(null);
   const search = useRef(null);
   const request = useRef(null);
@@ -106,17 +111,20 @@ export default function YoutubeImport({ onImport }) {
     try {
       if (video) {
         // Reuse audio already saved in this browser; only download when it is missing.
-        const cached = await readCachedYoutubeAudio(video.id);
+        const key = cacheKey(video.id, isolate);
+        const cached = await readCachedYoutubeAudio(key);
         if (controller.signal.aborted) return;
         let selection;
         if (cached) {
-          setStatus(`Opening saved audio for ${video.title}…`);
+          setStatus(`Opening saved ${isolate ? 'vocals' : 'audio'} for ${video.title}…`);
           selection = { title: cached.title, file: cached.file, leadFile: null, solo: true, lyrics: null };
         } else {
-          setStatus(`Downloading audio for ${video.title}…`);
-          selection = await downloadVideo(video.id, controller.signal);
+          setStatus(isolate
+            ? `Downloading ${video.title} and isolating the vocals… This can take a few minutes.`
+            : `Downloading audio for ${video.title}…`);
+          selection = await downloadVideo(video.id, controller.signal, isolate);
           if (controller.signal.aborted) return;
-          void cacheYoutubeAudio(video.id, { title: selection.title, file: selection.file });
+          void cacheYoutubeAudio(key, { title: selection.title, file: selection.file });
         }
         if (controller.signal.aborted) return;
         dialog.current.close();
@@ -194,6 +202,10 @@ export default function YoutubeImport({ onImport }) {
             value={query} disabled={busy} onChange={event => { setQuery(event.target.value); clearResults(); }} />
           <button className="button primary" disabled={busy || !query.trim()}><Search />Search</button>
         </form>
+        <label className="youtube-isolate">
+          <input type="checkbox" checked={isolate} disabled={busy} onChange={event => setIsolate(event.target.checked)} />
+          Isolate vocals from imported song?
+        </label>
         <p className="youtube-hint">Use videos you own or have permission to download. Up to 15 minutes and 100 MB.</p>
         <p className="youtube-status" role="status">{status}</p>
         {results.length > 0 && !busy && (

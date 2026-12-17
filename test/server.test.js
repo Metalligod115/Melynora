@@ -24,6 +24,8 @@ before(async () => {
   await copyFile(new URL('../youtube-import.js', import.meta.url), join(deployment, 'youtube-import.js'));
   await copyFile(new URL('../psarc-import.js', import.meta.url), join(deployment, 'psarc-import.js'));
   await copyFile(new URL('../psarc-import.py', import.meta.url), join(deployment, 'psarc-import.py'));
+  await copyFile(new URL('../vocal-separation.js', import.meta.url), join(deployment, 'vocal-separation.js'));
+  await copyFile(new URL('../vocal_separation.py', import.meta.url), join(deployment, 'vocal_separation.py'));
   assets = await readdir(join(outDir, 'assets'));
 });
 

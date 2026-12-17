@@ -165,6 +165,8 @@ Both `npm start` and `npm run dev` serve the YouTube endpoints.
 
 **MP3 export:** `POST /api/youtube` with `{"url":"https://youtu.be/aqz-KE-bpKQ","format":"mp3"}` returns a 192 kbps stereo MP3. It's converted on the server with FFmpeg and shares the limits above. Only download recordings you have permission to save.
 
+**Vocal isolation:** tick **Isolate vocals from imported song?** in the YouTube dialog to replace the downloaded mix with its isolated lead vocal, so a full song can be scored. It uses the same BS-RoFormer separation and setup as the [PSARC import](#psarc-import), without `rsrtools` or vgmstream. The API takes `"isolate": true` and returns a mono WAV. Isolated vocals are saved in the browser separately from the plain mix, and only one separation runs at a time.
+
 ### PSARC import
 
 Choose **Rocksmith PSARC** under **Upload audio** to import a single-song Rocksmith 2014 archive with a vocal chart.

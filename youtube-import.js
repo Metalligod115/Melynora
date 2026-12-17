@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { separateVocals } from './vocal-separation.js';
 
 // YouTube audio import shared by server.js (production) and vite.config.js
 // (dev middleware), so the import box works identically on both servers.
@@ -17,7 +18,7 @@ function vocalRank(title) {
   return typeof title === 'string' && /\bisolated\s+vocals?\b/i.test(title) ? 1 : 0;
 }
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024; // matches the app's 100 MB limit
-const AUDIO_MIME = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
+const AUDIO_MIME = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg', wav: 'audio/wav' };
 
 export function youtubeVideoId(input) {
   if (typeof input !== 'string') return null;
@@ -609,7 +610,7 @@ export async function handleYoutubeWarmups(request, response, extract = runYtDlp
   }
 }
 
-export async function handleYoutubeImport(request, response, extract = runYtDlp) {
+export async function handleYoutubeImport(request, response, extract = runYtDlp, separate = separateVocals) {
   const payload = await readJsonBody(request, response);
   if (payload === null) return;
   const mp3 = payload?.format === 'mp3';
@@ -617,6 +618,18 @@ export async function handleYoutubeImport(request, response, extract = runYtDlp)
     sendJson(response, 400, { error: 'Only MP3 downloads are supported.' });
     return;
   }
+  // Opt-in: replace the downloaded mix with its isolated lead vocal (BS-RoFormer).
+  const isolate = payload?.isolate === true;
+  if (payload?.isolate !== undefined && typeof payload.isolate !== 'boolean') {
+    sendJson(response, 400, { error: 'Send "isolate" as true or false.' });
+    return;
+  }
+  if (isolate && mp3) {
+    sendJson(response, 400, { error: 'Vocal isolation is only available when importing for practice, not for MP3 downloads.' });
+    return;
+  }
+  const controller = new AbortController();
+  response.once?.('close', () => controller.abort());
   const id = youtubeVideoId(payload?.url);
   if (!id) {
     sendJson(response, 400, { error: 'Paste a YouTube video URL, or an 11-character video ID.' });
@@ -672,7 +685,16 @@ export async function handleYoutubeImport(request, response, extract = runYtDlp)
       sendJson(response, 413, { error: 'That audio is over the 100 MB limit. Choose a shorter or lower-quality video.' });
       return;
     }
-    const output = mp3 ? join(dir, 'download.mp3') : source;
+    const output = mp3 ? join(dir, 'download.mp3') : isolate ? join(dir, 'vocals.wav') : source;
+    if (isolate) {
+      try {
+        await separate(source, output, { signal: controller.signal });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        sendJson(response, error.statusCode ?? 500, { error: error.statusCode ? error.message : 'Could not isolate the vocals from this audio.' });
+        return;
+      }
+    }
     if (mp3) {
       try {
         await encodeMp3(source, output);
@@ -683,7 +705,7 @@ export async function handleYoutubeImport(request, response, extract = runYtDlp)
       }
     }
     const bytes = await readFile(output);
-    const extension = mp3 ? 'mp3' : files[0].split('.').at(-1).toLowerCase();
+    const extension = mp3 ? 'mp3' : isolate ? 'wav' : files[0].split('.').at(-1).toLowerCase();
     response.writeHead(200, {
       ...(mp3 && { 'Content-Disposition': 'attachment; filename="audio.mp3"' }),
       'Content-Type': AUDIO_MIME[extension] ?? 'application/octet-stream',

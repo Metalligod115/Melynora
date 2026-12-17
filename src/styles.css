@@ -465,6 +465,7 @@ input::file-selector-button { background: var(--surface); color: inherit; paddin
 .history-actions .button { color: var(--warning); padding-inline: 9px; margin-right: -9px; flex: none; }
 .youtube-import, .lyrics-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; }
 .youtube-hint { font-size: .84rem; margin-top: 12px; }
+.youtube-isolate { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: .92rem; }
 .youtube-recent, .youtube-warmups, .youtube-status:not(:empty), .lyric-matches p:not(:empty) { margin-top: 21px; }
 .youtube-status { color: var(--warning); }
 .youtube-recent-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; font-size: .92rem; }

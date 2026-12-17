@@ -52,7 +52,8 @@ export async function pruneYoutubeAudio(keepIds) {
       cursor.onsuccess = () => {
         const current = cursor.result;
         if (!current) return;
-        if (!keep.has(current.key)) current.delete();
+        // Keys are a video ID, or `<id>:vocals` for its isolated vocals.
+        if (!keep.has(String(current.key).split(':')[0])) current.delete();
         current.continue();
       };
       return null;

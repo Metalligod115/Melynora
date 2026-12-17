@@ -114,77 +114,17 @@ def extract_song(archive, decoder):
     return mix, lyrics
 
 
-# BS-RoFormer (arXiv 2309.02612), the strongest model in JacobLinCool/vocal-separation,
-# run through audio-separator with the UVR-trained checkpoint.
-VOCAL_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
-
-
-def single_pass_overlap(version):
-    """The MDXC "overlap" that processes each ~8 s RoFormer chunk once (fastest on CPU).
-
-    audio-separator before 0.47 reads it as the chunk step in seconds; 0.47 and later read
-    it as overlapping windows per chunk, where 8 would run every chunk eight times.
-    """
-    parts = []
-    for part in version.split(".")[:2]:
-        digits = "".join(c for c in part if c.isdigit())
-        parts.append(int(digits or 0))
-    return 1 if tuple(parts) >= (0, 47) else 8
-
-
-def isolate(mix):
-    import contextlib
-    import logging
-    import os
-    import shutil
-    from importlib.metadata import version
-
-    import soundfile
-    import torch
-    from audio_separator.separator import Separator
-
-    if not shutil.which("ffmpeg"):
-        raise ImportErrorMessage("PSARC import requires FFmpeg. Run npm install or set FFMPEG_PATH.")
-    info = soundfile.info(str(mix))
-    if info.channels not in (1, 2):
-        raise ImportErrorMessage("Choose a PSARC with mono or stereo song audio.")
-    audio, _ = soundfile.read(str(mix), dtype="float32", always_2d=True)
-    if not audio.size or float(abs(audio).max()) <= 1e-6:
-        raise ImportErrorMessage("The PSARC song mix contains no usable audio.")
-
-    torch.set_num_threads(max(1, min(6, os.cpu_count() or 1)))
-    models = Path(os.environ.get("SEPARATOR_MODEL_DIR")
-                  or Path.home() / ".cache" / "melynora" / "audio-separator-models")
-    models.mkdir(parents=True, exist_ok=True)
-    # stdout carries the lyrics JSON, so keep the separator's chatter on stderr.
-    with contextlib.redirect_stdout(sys.stderr):
-        separator = Separator(log_level=logging.WARNING, model_file_dir=str(models),
-                              output_dir=str(mix.parent), output_format="WAV",
-                              output_single_stem="Vocals",
-                              mdxc_params={"segment_size": 256, "batch_size": 1,
-                                           "overlap": single_pass_overlap(version("audio-separator"))})
-        separator.load_model(VOCAL_MODEL)
-        outputs = separator.separate(str(mix))
-    if not outputs:
-        raise ImportErrorMessage("The PSARC song mix contains no usable audio.")
-    stem = Path(outputs[0])
-    if not stem.is_absolute():
-        stem = mix.parent / stem
-    vocal, rate = soundfile.read(str(stem), dtype="float32", always_2d=True)
-    vocal = vocal.mean(axis=1)
-    vocal /= max(1.0, float(abs(vocal).max()) / 0.999)
-    soundfile.write(str(mix.with_name("vocals.wav")), vocal, rate, subtype="PCM_16")
-    stem.unlink(missing_ok=True)
-
-
 if __name__ == "__main__":
     try:
+        # The shared separator sits next to this script, which Python puts on sys.path.
+        from vocal_separation import SeparationError, isolate
+
         mix, lyrics = extract_song(Path(sys.argv[1]), sys.argv[2])
-        isolate(mix)
+        isolate(mix, mix.with_name("vocals.wav"))
         print(json.dumps(lyrics))
     except ModuleNotFoundError:
         sys.exit("PSARC import requires the Python packages rsrtools, audio-separator, and soundfile.")
     except FileNotFoundError:
         sys.exit("PSARC import requires vgmstream-cli. Install it or set VGMSTREAM_PATH.")
-    except ImportErrorMessage as error:
+    except (ImportErrorMessage, SeparationError) as error:
         sys.exit(str(error))
