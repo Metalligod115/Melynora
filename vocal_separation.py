@@ -39,6 +39,23 @@ def require_ffmpeg():
         raise SeparationError("Vocal isolation requires FFmpeg. Run npm install or set FFMPEG_PATH.")
 
 
+def check_device(torch, require_gpu):
+    """Report whether PyTorch can use a CUDA GPU; BS-RoFormer on CPU is about 30x slower.
+
+    Set MELYNORA_REQUIRE_GPU=1 to fail at once instead of running for many minutes on CPU.
+    """
+    if torch.cuda.is_available():
+        return "cuda"
+    if require_gpu:
+        raise SeparationError(
+            "Vocal isolation requires a CUDA GPU, but PyTorch cannot see one. "
+            "Install a CUDA build of PyTorch, or unset MELYNORA_REQUIRE_GPU.")
+    print("Vocal isolation is running on the CPU, which is about 30x slower than a CUDA GPU "
+          "(roughly 14 minutes for a 4-minute song). Install a CUDA build of PyTorch to speed it up.",
+          file=sys.stderr)
+    return "cpu"
+
+
 def isolate(mix, output):
     """Write the vocals of the WAV `mix` to `output` as a mono 16-bit WAV."""
     import contextlib
@@ -58,6 +75,7 @@ def isolate(mix, output):
     if not audio.size or float(abs(audio).max()) <= 1e-6:
         raise SeparationError("The song mix contains no usable audio.")
 
+    check_device(torch, os.environ.get("MELYNORA_REQUIRE_GPU") == "1")
     torch.set_num_threads(max(1, min(6, os.cpu_count() or 1)))
     models = Path(os.environ.get("SEPARATOR_MODEL_DIR")
                   or Path.home() / ".cache" / "melynora" / "audio-separator-models")

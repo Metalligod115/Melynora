@@ -175,17 +175,18 @@ The server separates the vocals from the song mix with the BS-RoFormer model (`m
 
 Setup:
 
-1. Install the Python packages:
+1. Install the Python packages. With an NVIDIA GPU, install the CUDA build of PyTorch first, then `audio-separator[gpu]`:
    ```sh
-   python -m pip install rsrtools "audio-separator[cpu]" soundfile
+   python -m pip install --force-reinstall --no-deps torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+   python -m pip install rsrtools "audio-separator[gpu]" soundfile "onnxruntime-gpu==1.23.2"
    ```
-   With a CUDA GPU, install `audio-separator[gpu]` instead for much faster separation.
+   Without a GPU, use `python -m pip install rsrtools "audio-separator[cpu]" soundfile` instead. Verify the GPU is visible with `python -c "import torch; print(torch.cuda.is_available())"`, which should print `True`. The separator logs a warning when it runs on CPU. Set `MELYNORA_REQUIRE_GPU=1` to make the import fail immediately on a CPU-only server instead.
 2. Install [vgmstream-cli](https://github.com/vgmstream/vgmstream/releases). Put it on the server's PATH or set `VGMSTREAM_PATH` to it. On Windows, the server also checks `%LOCALAPPDATA%\Programs\vgmstream`.
 
 What to expect:
 
 - **Model download:** the first import downloads the model (about 640 MB) to `~/.cache/melynora/audio-separator-models`.
-- **Speed:** on CPU, separation can take several minutes per song.
+- **Speed:** on a CUDA GPU, a 4-minute song takes under a minute. On CPU, BS-RoFormer takes about 14 minutes for a 4-minute song.
 
 ### Word syncing
 
