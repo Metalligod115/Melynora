@@ -33,6 +33,8 @@ function importEndpointsPlugin() {
 export default defineConfig(({ mode }) => {
   const mobile = mode === 'mobile';
   return {
+    // VITE_BASE lets the GitHub Pages build serve from /<repo>/ (see .github/workflows/pages.yml).
+    base: process.env.VITE_BASE ?? '/',
     plugins: [react(), importEndpointsPlugin(), ...(mobile ? [basicSsl()] : [])],
     server: { host: mobile ? true : '127.0.0.1' },
     build: { assetsInlineLimit: 0 },
